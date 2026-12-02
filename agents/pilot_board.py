@@ -14,9 +14,11 @@ it never stops or undoes the Git work. Only issues with the label
 "world: pilot" are touched, found the same way as by the Issue Sync Agent.
 """
 
+import json
 import re
 
 from agents.issue_sync_agent import PILOT_LABEL, label_names, read_marker
+from agents.pilot_git_agent import branch_role
 
 TODO = "Todo"
 IN_PROGRESS = "In Progress"
@@ -48,12 +50,28 @@ def find_pilot_issue(github, task_id):
     return issue["number"] if issue else None
 
 
+def is_docs_approval_text(text):
+    """True when an H3 approve record (JSON text) is for a Documentation Agent branch.
+
+    The file name looks the same for every role, so the record's "branch" tells
+    it (agent/T1-docs-attempt-1 -> docs). A record that cannot be read or has no
+    branch is not treated as docs: it counts as an approval, as before.
+    """
+    try:
+        branch = json.loads(text).get("branch")
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return isinstance(branch, str) and branch_role(branch) == "docs"
+
+
 def approved_task_ids(git_agent):
-    """Tasks with an H3 approve record on pilot/main (that is: merged at least once)."""
+    """Tasks with a code H3 approve record on pilot/main (that is: merged at least once)."""
     tasks = set()
     for path in git_agent.files_on_base("outputs/approvals/"):
         match = APPROVE_RECORD.match(path)
-        if match:
+        # A docs approval only merges a document, not the task's code, so it is
+        # not task progress on the board (I4, #80).
+        if match and not is_docs_approval_text(git_agent.read_file_on_base(path)):
             tasks.add(match["task"])
     return tasks
 

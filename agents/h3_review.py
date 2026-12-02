@@ -351,9 +351,13 @@ def run_h3_review(
 
         # Asked now, so the answer is part of the approve record; the agent acts
         # on it only after a successful merge (an unmerged task is never closed).
-        issue_number = find_issue_safely(github, task_id)
+        # A docs approval merges only a document, not the task's code, so it must
+        # not close the issue or move the card (I4, #80): no question, no board call.
+        issue_number = None if is_document else find_issue_safely(github, task_id)
         close_issue = None
-        if issue_number is not None:
+        if is_document:
+            print("Docs approval: the pilot issue is not closed and the board is not changed (code is not done).")
+        elif issue_number is not None:
             close_issue = ask_choice(
                 ask, f"Are all acceptance criteria of issue #{issue_number} met? Close it? (yes/no): ", ("yes", "no")
             ) == "yes"
@@ -380,7 +384,8 @@ def run_h3_review(
             f"H3 approved by the human reviewer. The Pilot Git Agent merged `{branch}` into "
             f"`pilot/main` (merge commit `{merge_commit}`). Latest tests: {record['latest_tests']}.",
         )
-        finish_issue_after_approval(github, task_id, issue_number, close_issue)
+        if not is_document:
+            finish_issue_after_approval(github, task_id, issue_number, close_issue)
         return {"decision": "approve", "branch": branch, "merge_commit": merge_commit, "pushed": pushed}
 
     if decision == "reject":

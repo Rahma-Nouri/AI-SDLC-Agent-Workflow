@@ -37,7 +37,7 @@ from agents.h2b_ui_stack import run_h2b_review
 from agents.h3_review import document_checks, run_h3_review, write_decision_record
 from agents.issue_sync_agent import IssueSyncAgent, describe_plan, plan_sync
 from agents.orchestrator import OrchestratorAgent
-from agents.pilot_board import IN_PROGRESS, approved_task_ids, plan_board_sync, set_task_status
+from agents.pilot_board import IN_PROGRESS, approved_task_ids, is_docs_approval_text, plan_board_sync, set_task_status
 from agents.pilot_environment import PilotEnvironment
 from agents.pilot_git_agent import PilotGitAgent, PilotGitError, branch_role, branch_task_id
 from agents.run_log import RunLog, command_name, run_log_folder
@@ -1098,14 +1098,14 @@ def missing_dependency_approvals(project_root, task):
 def is_docs_approval(record_path):
     """True when the H3 approve record belongs to a Documentation Agent branch.
 
-    The file name does not tell the role, so read the record's "branch" field.
-    A record without a readable branch is not skipped (it counts, as before).
+    Same rule as the pilot board (is_docs_approval_text). A record without a
+    readable branch is not skipped (it counts, as before).
     """
     try:
-        branch = json.loads(Path(record_path).read_text(encoding="utf-8")).get("branch")
-    except (OSError, ValueError, AttributeError):
+        text = Path(record_path).read_text(encoding="utf-8")
+    except OSError:
         return False
-    return isinstance(branch, str) and branch_role(branch) == "docs"
+    return is_docs_approval_text(text)
 
 
 def run_backend_patch(

@@ -6,6 +6,7 @@ import shutil
 import pytest
 
 import main as workflow_main
+from agents.pilot_board import approved_task_ids
 from agents.pilot_git_agent import PilotGitAgent
 from test_h2_revise_agent import REVISED, make_architect, make_h2_setup
 from test_h2_revise_agent import review as h2_review
@@ -266,3 +267,27 @@ def test_board_sync_applies_on_yes_and_a_second_run_changes_nothing(tmp_path):
 
     assert sync(repo, github, never_asked) == []
     assert len(github.status_calls) == 3
+
+
+# --- I4 (#80): a docs approval is not task progress -----------------------------
+
+def approve_record_text(branch):
+    return json.dumps({"gate": "H3", "task_id": "T1", "branch": branch, "decision": "approve"})
+
+
+def test_a_docs_only_approval_is_not_an_approved_task(tmp_path):
+    repo, _snapshot = make_pilot_repo(tmp_path)
+    commit_on_pilot_main(
+        repo, "outputs/approvals/T1_H3_approve_20261201_100000_000000.json", approve_record_text("agent/T1-docs-attempt-1"),
+    )
+
+    assert "T1" not in approved_task_ids(PilotGitAgent(repo))
+
+
+def test_a_backend_approval_is_an_approved_task(tmp_path):
+    repo, _snapshot = make_pilot_repo(tmp_path)
+    commit_on_pilot_main(
+        repo, "outputs/approvals/T1_H3_approve_20261201_100000_000000.json", approve_record_text("agent/T1-attempt-1"),
+    )
+
+    assert "T1" in approved_task_ids(PilotGitAgent(repo))

@@ -375,6 +375,11 @@ class PilotGitAgent:
         output = self._git("ls-tree", "-r", "--name-only", BASE_BRANCH, "--", prefix).stdout
         return sorted(line.strip() for line in output.splitlines() if line.strip())
 
+    def read_file_on_base(self, path):
+        """The text of a file committed on pilot/main, or None if it cannot be read."""
+        completed = self._git("show", f"{BASE_BRANCH}:{path}", check=False)
+        return completed.stdout if completed.returncode == 0 else None
+
     def files_added_on_branch(self, prefix="tests/"):
         """Files under prefix that the agent branch added or changed vs. the base."""
         output = self._git("diff", "--name-only", f"{BASE_BRANCH}...HEAD", "--", prefix).stdout

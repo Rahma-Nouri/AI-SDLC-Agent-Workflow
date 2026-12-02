@@ -11,6 +11,7 @@ from agents.documentation_agent import DocumentationAgent, docs_architecture_con
 from agents.output_validation import validate_files
 from agents.pilot_git_agent import PilotGitAgent, branch_role, branch_task_id
 from test_frontend_agent import FakeClient, GateOrchestrator, approve_h2  # noqa: F401 (fixture)
+from test_pilot_board import FakeBoardGitHub
 from test_pilot_git_agent import git, make_pilot_repo
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -344,3 +345,28 @@ def test_command_line_flag_runs_the_docs_patch(tmp_path, monkeypatch):
     workflow_main.main(["--docs-patch", "T1"])
 
     assert calls == [{"project_root": tmp_path, "orchestrator": "orchestrator", "task_id": "T1", "github": "github"}]
+
+
+def test_h3_docs_approve_does_not_ask_to_close_or_close_the_issue(tmp_path, approve_h2, capsys, monkeypatch):
+    # I4 (#80): a docs approval is not task progress, so the issue stays as it is.
+    github = FakeBoardGitHub(statuses={47: "In Progress"})
+    monkeypatch.setattr(workflow_main, "GitHubClient", lambda: None)
+    monkeypatch.setattr(workflow_main, "optional_github_client", lambda: None)
+    repo = make_docs_repo(tmp_path)
+    run_docs(repo)
+    answers = ["approve", "Read and accepted"]
+    prompts = []
+
+    def ask(prompt):
+        prompts.append(prompt)
+        return answers.pop(0)
+
+    outcome = workflow_main.run_h3_review_command(
+        repo, GateOrchestrator(), git_agent=PilotGitAgent(repo), github_client=github, ask=ask,
+    )
+
+    assert outcome["decision"] == "approve"
+    assert not any("Close it?" in prompt for prompt in prompts)
+    assert github.closed == [] and github.status_calls == []
+    assert github.issues[0]["state"] == "open" and github.statuses[47] == "In Progress"
+    assert "Docs approval: the pilot issue is not closed" in capsys.readouterr().out
