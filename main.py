@@ -47,9 +47,11 @@ from agents.ticket_quality_checker import TicketQualityChecker
 from integrations.github_client import GitHubClient
 
 
-# The tests that belong to T1. They arrived with the accepted T1 patch
-# (see "tests_added" in its report) and were applied in P1.2.
-T1_TEST_PATHS = ["tests/test_backend_database_schema.py"]
+# The test file the Backend Agent added for T1 (see "tests_added" in
+# T1_backend_revise1_20261107_111605_007552_report.json, approved at H3 on
+# 7 Nov 2026). The old name, tests/test_backend_database_schema.py, came from
+# the manual P1.2 work, which is archived and was never on pilot/main.
+T1_TEST_PATHS = ["tests/test_backend_database.py"]
 
 # Tasks the Backend Agent must not take, and where they belong instead.
 # T7's description asks only for the student-facing interface (done by the

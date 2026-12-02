@@ -31,7 +31,7 @@ def prepare_project(tmp_path, monkeypatch, test_body):
     architecture_path.parent.mkdir(parents=True)
     architecture_path.write_text(snapshot["architecture"], encoding="utf-8")
 
-    test_path = tmp_path / "tests" / "test_backend_database_schema.py"
+    test_path = tmp_path / "tests" / "test_backend_database.py"
     test_path.parent.mkdir(parents=True)
     test_path.write_text(test_body, encoding="utf-8")
 
@@ -96,6 +96,28 @@ def test_passing_t1_tests_are_saved_as_ready_for_review(tmp_path, monkeypatch):
     assert check["passed"] is True
     assert "1 passed" in check["output"]
     assert evidence["review"]["decision"] == "ready_for_review"
+
+
+def test_run_t1_tests_runs_the_t1_test_file_on_pilot_main(tmp_path, monkeypatch):
+    # Only the real T1 test file exists, as on pilot/main; the old archived
+    # name (tests/test_backend_database_schema.py) is not there.
+    prepare_project(tmp_path, monkeypatch, "def test_ok():\n    assert True\n")
+    assert not (tmp_path / "tests" / "test_backend_database_schema.py").exists()
+    orchestrator = make_orchestrator()
+    monkeypatch.setattr(
+        workflow_main,
+        "review_and_approve_architecture",
+        approve_h2(orchestrator),
+    )
+
+    result_path = workflow_main.run_t1_tests(tmp_path, orchestrator)
+
+    evidence = json.loads(result_path.read_text(encoding="utf-8"))
+    check = evidence["testing_result"]["checks"][0]
+
+    assert workflow_main.T1_TEST_PATHS == ["tests/test_backend_database.py"]
+    assert "tests/test_backend_database.py" in check["command"]
+    assert "1 passed" in check["output"]
 
 
 def test_failing_t1_tests_are_saved_as_needs_revision(tmp_path, monkeypatch):
