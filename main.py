@@ -1080,13 +1080,32 @@ def missing_dependency_approvals(project_root, task):
     An H3 approve writes outputs/approvals/<task>_H3_approve_<time>.json, and
     the agent commits it on its branch just before the merge into pilot/main.
     So on pilot/main, the record is there exactly when the task was merged.
+
+    Only code approvals (backend or frontend branch) count. A documentation
+    branch (agent/TX-docs-attempt-N) is approved with the same file name, but
+    it only adds a document: the task's code is not merged by it (I4, #80).
     """
 
     approvals = Path(project_root) / "outputs" / "approvals"
     return [
         dependency for dependency in task.get("dependencies", [])
-        if not any(approvals.glob(f"{dependency}_H3_approve_*.json"))
+        if not any(
+            not is_docs_approval(path) for path in approvals.glob(f"{dependency}_H3_approve_*.json")
+        )
     ]
+
+
+def is_docs_approval(record_path):
+    """True when the H3 approve record belongs to a Documentation Agent branch.
+
+    The file name does not tell the role, so read the record's "branch" field.
+    A record without a readable branch is not skipped (it counts, as before).
+    """
+    try:
+        branch = json.loads(Path(record_path).read_text(encoding="utf-8")).get("branch")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(branch, str) and branch_role(branch) == "docs"
 
 
 def run_backend_patch(

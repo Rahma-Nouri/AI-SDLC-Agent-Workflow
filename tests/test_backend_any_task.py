@@ -242,3 +242,31 @@ def test_backend_agent_refuses_binary_files():
 
     with pytest.raises(ValueError, match="Binary files may not be proposed"):
         agent.create_patch(work_package)
+
+
+# --- I4 (#80): a docs approval does not make a dependency "done" -------------
+
+def write_approve_record(tmp_path, task_id, branch, stamp):
+    folder = tmp_path / "outputs" / "approvals"
+    folder.mkdir(parents=True, exist_ok=True)
+    record = {"gate": "H3", "task_id": task_id, "branch": branch, "decision": "approve"}
+    (folder / f"{task_id}_H3_approve_{stamp}.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_only_docs_approval_does_not_count_as_dependency_done(tmp_path):
+    write_approve_record(tmp_path, "T1", "agent/T1-docs-attempt-1", "20261201_100000_000000")
+
+    assert workflow_main.missing_dependency_approvals(tmp_path, {"dependencies": ["T1"]}) == ["T1"]
+
+
+def test_backend_approval_counts_as_dependency_done(tmp_path):
+    write_approve_record(tmp_path, "T1", "agent/T1-attempt-1", "20261201_100000_000000")
+
+    assert workflow_main.missing_dependency_approvals(tmp_path, {"dependencies": ["T1"]}) == []
+
+
+def test_docs_and_backend_approval_counts_as_dependency_done(tmp_path):
+    write_approve_record(tmp_path, "T1", "agent/T1-docs-attempt-1", "20261201_100000_000000")
+    write_approve_record(tmp_path, "T1", "agent/T1-attempt-2", "20261201_110000_000000")
+
+    assert workflow_main.missing_dependency_approvals(tmp_path, {"dependencies": ["T1"]}) == []
