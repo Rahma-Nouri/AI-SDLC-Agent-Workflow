@@ -33,7 +33,7 @@ from agents.frontend_developer import (
     FrontendDeveloperAgent,
     ui_architecture_context,
 )
-from agents.h2b_ui_stack import run_h2b_review
+from agents.h2b_ui_stack import FINGERPRINT_FIELD, architecture_fingerprint, run_h2b_review
 from agents.h3_review import document_checks, run_h3_review, write_decision_record
 from agents.issue_sync_agent import IssueSyncAgent, describe_plan, plan_sync
 from agents.orchestrator import OrchestratorAgent
@@ -1616,12 +1616,40 @@ def run_h2b_ui_stack_command(project_root, orchestrator, architect=None, ask=inp
         specification=read_text_file(project_root / "pilot" / "pilot_specification.md"),
         snapshot=snapshot,
         pilot_root=project_root,
+        # The fingerprint of the architecture the Architect saw is kept next to the
+        # stack, so --frontend-patch can tell when the architecture changed since (I8).
         store_ui_stack=lambda proposal: write_snapshot(
             snapshot_path,
-            {**snapshot, "ui_stack": proposal.model_dump()},
+            {
+                **snapshot,
+                "ui_stack": proposal.model_dump(),
+                FINGERPRINT_FIELD: architecture_fingerprint(snapshot["architecture"]),
+            },
         ),
         ask=ask,
     )
+
+
+def ui_stack_fits_architecture(snapshot, architecture, ask):
+    """I8: False when the human stops because the UI stack is older than the architecture.
+
+    architecture: the text the fresh H2 just approved, i.e. what the Frontend
+    Agent will get. H2b's fingerprint was made from the architecture the
+    Architect saw, with the same function, so an unchanged text never asks.
+    """
+    stored = snapshot.get(FINGERPRINT_FIELD)
+    if not stored:
+        print("\nNote: this UI stack was approved before I8 and has no architecture fingerprint, so it is not checked.")
+        return True
+    if stored == architecture_fingerprint(architecture):
+        return True
+    answer = ""
+    while answer not in ("yes", "no"):
+        answer = ask(
+            "\nThe UI stack was approved for an older architecture. "
+            "Re-run python main.py --h2b-ui-stack, or continue anyway? (yes/no): "
+        ).strip().lower()
+    return answer == "yes"
 
 
 def read_ui_stack(snapshot):
@@ -1646,13 +1674,14 @@ def build_frontend_project_context(project_root, ui_stack):
 
 def run_frontend_patch(
     project_root, orchestrator, task_id, agent=None, git_agent=None, environment=None, run_command=None, github=None,
-    feedback=None,
+    feedback=None, ask=input,
 ):
     """One UI task: checks -> agent patch -> agent commit -> npm environment ->
     Vitest -> (one fix) -> Vitest -> loop report committed; then it waits for H3.
 
     environment and run_command replace the real npm and Vitest in the tests.
     feedback: the human's --feedback text, added to the agent's instructions.
+    ask: how to ask the human (the stale UI stack question, I8).
     """
 
     project_root = Path(project_root)
@@ -1694,6 +1723,10 @@ def run_frontend_patch(
         return None
 
     snapshot, architecture = approved
+    # After the fresh H2 (the architecture may have been revised there), before any Gemini request.
+    if not ui_stack_fits_architecture(snapshot, architecture, ask):
+        print("\nStopped. No Gemini request was made and no agent branch was created.")
+        return None
     task = next((item for item in snapshot["tasks"] if item.get("task_id") == task_id), None)
     if task is None:
         print(f"\nTask {task_id} is not in the approved backlog.")

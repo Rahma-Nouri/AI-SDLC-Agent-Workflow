@@ -11,6 +11,7 @@ not commit it: files under outputs/ are run records, and the Pilot Git Agent
 commits them on the next agent branch.
 """
 
+import hashlib
 from datetime import datetime
 
 from agents.agent_contracts import usage_record
@@ -18,6 +19,21 @@ from agents.h3_review import ask_choice, write_decision_record
 
 GATE = "H2b"
 RECORD_NAME = "UI-stack"  # This gate belongs to the whole project, not to one task.
+
+# I8: which architecture the approved UI stack was based on. Stored NEXT TO
+# "ui_stack" in the snapshot (UiStackProposal forbids extra fields), and in the record.
+FINGERPRINT_FIELD = "ui_stack_architecture_sha256"
+
+
+def architecture_fingerprint(architecture):
+    """sha256 of the architecture text, computed the same way at H2b and at --frontend-patch.
+
+    Line endings and outer whitespace do not count: the snapshot keeps the CRLF text
+    read from the Windows working copy, while a merged H2 revision stores the
+    Architect's LF text. Only a real change of the content changes the fingerprint.
+    """
+    text = architecture.replace("\r\n", "\n").replace("\r", "\n").strip()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def print_list(title, items):
@@ -92,6 +108,8 @@ def run_h2b_review(*, orchestrator, architect, specification, snapshot, pilot_ro
                     "decided_at": datetime.now().isoformat(timespec="seconds"),
                     "proposal": proposal.model_dump(),
                     "feedback": feedback,
+                    # The architecture the Architect saw for this proposal (I8).
+                    FINGERPRINT_FIELD: architecture_fingerprint(snapshot["architecture"]),
                     # The Architect's Gemini request for the proposal shown above
                     # (its latest request; None = not reported or a test fake).
                     "llm_usage": usage_record(getattr(architect, "last_llm_usage", None)),
