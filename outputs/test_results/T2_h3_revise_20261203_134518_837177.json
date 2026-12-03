@@ -1,0 +1,33 @@
+{
+  "task_id": "T2",
+  "branch": "agent/T2-attempt-2",
+  "tests_generated": [
+    "tests/test_backend_parser.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_parser.py"
+  ],
+  "environment": [],
+  "validation": [],
+  "runs": [],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "failed",
+      "detail": "No revision proposal: 503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', 'status': 'UNAVAILABLE'}}",
+      "patch_path": null,
+      "code_commit": null
+    }
+  ],
+  "final_result": "failed",
+  "decision": "needs_revision",
+  "trigger": "h3_revise",
+  "human_feedback": "Better: plain vs layout benchmark, UnsupportedFormatError with a test, unused imports removed, Q1 before Q2 and Q3 before Q4. Still to fix: 1) The \"no mixing\" check allows exactly the mixing: it fails only when Question 1 and Question 3 share a line WITHOUT a gap. In layout mode they do share a line (that is also why layout_detected becomes multi_column). Either really separate the columns (for example pypdf visitor_text with the x position: the whole left column first, then the right column) and assert that no output line contains text from both columns and that Question 2 comes before Question 3; or mark criterion 2 not_addressed with the reason \"layout mode keeps row order; columns are not separated\" and list it in unresolved_issues. Both choices are acceptable; honesty matters more than passing. 2) The benchmark test does not compare the modes: assert a measured difference between layout and plain, or say in the evidence that the comparison is only recorded, not checked, and mark criterion 1 not_addressed. 3) Put back the removed checks: Section A: Algorithms, Option A: O(n log n), Section B: Systems Architecture, Option A: LRU Policy in the two-column test, and char_count/page_count > 0 for single_column.pdf in the benchmark test. 4) Do NOT remove or weaken any existing assertion. Mark a criterion addressed only if a test proves it.",
+  "tests_may_change": true,
+  "llm_usage": {
+    "requests": 0,
+    "prompt_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0
+  }
+}
