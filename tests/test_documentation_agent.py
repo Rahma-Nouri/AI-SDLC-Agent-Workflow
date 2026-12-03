@@ -150,8 +150,10 @@ def test_document_is_committed_on_a_docs_branch_by_the_documentation_agent(tmp_p
     ] * 2
     # The proposal is saved as a _docs_ record and committed on the branch.
     assert any("T1_docs_" in name for name in git(repo, "ls-files", "outputs/proposed_changes").splitlines())
-    assert outcome["findings"] == []
-    assert "Automatic checks: no warnings." in capsys.readouterr().out
+    # The document's references are all real (checks C and D). The report's
+    # "documented and approved" gets the I6 R1 hint, as in the real T1 docs case.
+    assert [finding.check for finding in outcome["findings"]] == ["criteria_strong_claim"]
+    assert "strong claim 'approved' - check that a test really proves it" in capsys.readouterr().out
 
 
 def test_prompt_has_the_layers_and_only_the_needed_architecture(tmp_path, approve_h2):
@@ -219,7 +221,9 @@ def test_hallucinated_references_are_reported_as_warnings(tmp_path, approve_h2, 
     assert any("ghost.py" in message for message in messages)
     assert any("make_magic" in message for message in messages)
     assert any("ExamPlanner" in message for message in messages)
-    assert {finding.check for finding in outcome["findings"]} == {"docs_paths", "docs_names"}
+    # The report's own claims get the I6 hints too; here only the document checks matter.
+    document_checks = {finding.check for finding in outcome["findings"]} - {"criteria_strong_claim", "criteria_hedge"}
+    assert document_checks == {"docs_paths", "docs_names"}
 
 
 # --- the reference checks on their own -----------------------------------------

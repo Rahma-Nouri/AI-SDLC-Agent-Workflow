@@ -402,6 +402,16 @@ class PilotGitAgent:
         completed = self._git("show", f"{BASE_BRANCH}:{path}", check=False)
         return completed.stdout if completed.returncode == 0 else None
 
+    def read_file_at(self, revision, path):
+        """The text of a file at a commit (for example "2c35be0~1"), or None if it is not there."""
+        completed = self._git("show", f"{revision}:{path}", check=False)
+        return completed.stdout if completed.returncode == 0 else None
+
+    def files_changed_in_commit(self, commit):
+        """The files one commit added, changed or deleted."""
+        output = self._git("diff-tree", "--no-commit-id", "--name-only", "-r", commit).stdout
+        return sorted(line.strip() for line in output.splitlines() if line.strip())
+
     def files_added_on_branch(self, prefix="tests/"):
         """Files under prefix that the agent branch added or changed vs. the base."""
         output = self._git("diff", "--name-only", f"{BASE_BRANCH}...HEAD", "--", prefix).stdout

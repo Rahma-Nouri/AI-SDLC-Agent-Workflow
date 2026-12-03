@@ -12,14 +12,17 @@ The loop never approves anything. Its report ends with "ready_for_review" or
 "needs_revision", and the human decides at H3.
 """
 
+import json
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Literal, NamedTuple, Optional, Pattern
 
 from agents.agent_contracts import ContractModel, LlmUsage, sum_llm_usage
-from agents.output_validation import ValidationFinding, validate_files
+from agents.output_validation import (
+    ValidationFinding, check_removed_assertions, check_report_claims, known_test_names, validate_files,
+)
 from agents.pilot_environment import EnvironmentResult
-from agents.pilot_git_agent import FrozenFilesError, PilotGitError
+from agents.pilot_git_agent import FrozenFilesError, PilotGitError, branch_role, branch_task_id
 from agents.testing_workflow import run_task_tests
 
 MAX_FIX_ATTEMPTS = 1
@@ -109,13 +112,91 @@ def agent_usage(agent, result=None):
     return usage if isinstance(usage, LlmUsage) else None
 
 
-def validate_branch(git_agent, pilot_root):
-    """Run the automatic checks on every code file the agent branch changed."""
+# <task>_<role>_<timestamp>_report.json is the first patch of an attempt (role =
+# backend, frontend or docs); a label such as fix1_ or revise1_ before the timestamp
+# marks a later change.
+AGENT_REPORT = re.compile(
+    r"_(?P<role>backend|frontend|docs)_(?P<label>[a-z]+\d+_)?(?P<timestamp>\d{8}_\d{6}_\d{6})_report\.json$"
+)
+
+# Problems a warning-only check may meet; it then stays silent instead of stopping the run.
+CHECK_ERRORS = (PilotGitError, AttributeError, OSError, ValueError)
+
+
+def agent_reports_on_branch(git_agent, pilot_root, task_id, role="backend"):
+    """The reports of this role's agent for this task and attempt, oldest first."""
+    found = []
+    for path in git_agent.files_added_on_branch("outputs/proposed_changes/"):
+        name = PurePosixPath(path).name
+        match = AGENT_REPORT.search(name)
+        if match and name.startswith(f"{task_id}_{role}_") and (Path(pilot_root) / path).is_file():
+            found.append((match["timestamp"], match["label"], name, path))
+    found.sort(key=lambda item: item[0])
+
+    # A branch also keeps the records of earlier failed attempts as evidence.
+    # This attempt starts at its newest first patch, so skip what came before it.
+    first_patches = [index for index, item in enumerate(found) if item[1] is None]
+    if first_patches:
+        found = found[first_patches[-1]:]
+
+    reports = []
+    for _timestamp, _label, name, path in found:
+        data = json.loads((Path(pilot_root) / path).read_text(encoding="utf-8"))
+        if data.get("task_id") == task_id:
+            reports.append({**data, "file_name": name})
+    return reports
+
+
+def report_claim_findings(git_agent, pilot_root):
+    """I6 R1-R3 on the newest agent report of the waiting branch (its current claims)."""
+    try:
+        branch = git_agent.current_agent_branch()
+        role = branch_role(branch)
+        reports = agent_reports_on_branch(git_agent, pilot_root, branch_task_id(branch), role)
+        if not reports:
+            return []
+        newest = reports[-1]
+        report_file = f"outputs/proposed_changes/{newest['file_name']}"
+        return check_report_claims(report_file, newest, role, known_test_names(pilot_root))
+    except CHECK_ERRORS:
+        return []
+
+
+def removed_assertion_findings(git_agent, commits, frozen=None):
+    """I6 R4 on the test files that each fix or revision commit changed."""
+    is_test = frozen.is_test if frozen else BACKEND_TESTS.is_test
+    findings = []
+    try:
+        for commit in commits:
+            for path in git_agent.files_changed_in_commit(commit):
+                if not is_test(path):
+                    continue
+                old = git_agent.read_file_at(f"{commit}~1", path)
+                new = git_agent.read_file_at(commit, path) or ""
+                if old is not None:
+                    findings += check_removed_assertions(path, old, new, commit)
+    except CHECK_ERRORS:
+        return findings
+    return findings
+
+
+def validate_branch(git_agent, pilot_root, fix_commits=(), frozen=None):
+    """Run the automatic checks: code files the branch changed (A, B), the agent's
+    newest report (R1-R3), and test files changed by fix or revision commits (R4)."""
     try:
         changed = [path for path in git_agent.files_added_on_branch(".") if not path.startswith("outputs/")]
     except Exception:
         return []
-    return validate_files(pilot_root, changed)
+    return (
+        validate_files(pilot_root, changed)
+        + report_claim_findings(git_agent, pilot_root)
+        + removed_assertion_findings(git_agent, fix_commits, frozen)
+    )
+
+
+def committed_fixes(fixes):
+    """The code commits of the fixes or revisions that were committed."""
+    return [fix.code_commit for fix in fixes if fix.code_commit]
 
 
 def summarize_run(evidence, attempt):
@@ -191,7 +272,7 @@ def run_correction_loop(
             tests_generated=tests_generated,
             tests_run=tests_run,
             environment=environment,
-            validation=validate_branch(git_agent, pilot_root),
+            validation=validate_branch(git_agent, pilot_root, committed_fixes(fixes), frozen),
             runs=runs,
             fix_attempts=fixes,
             final_result=final_result,
@@ -346,7 +427,8 @@ def run_revision(
     def report(final_result):
         return CorrectionLoopReport(
             task_id=task_id, branch=branch, tests_generated=tests_generated, tests_run=tests_run,
-            environment=environment, validation=validate_branch(git_agent, pilot_root),
+            environment=environment,
+            validation=validate_branch(git_agent, pilot_root, committed_fixes(fixes), frozen),
             runs=runs, fix_attempts=fixes, final_result=final_result,
             decision="ready_for_review" if final_result == "passed" else "needs_revision",
             trigger="h3_revise", human_feedback=feedback, tests_may_change=tests_may_change,

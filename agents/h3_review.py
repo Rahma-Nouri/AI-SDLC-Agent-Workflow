@@ -25,7 +25,9 @@ import re
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from agents.correction_loop import BACKEND_TESTS, CorrectionLoopReport, run_revision
+from agents.correction_loop import (
+    BACKEND_TESTS, CorrectionLoopReport, agent_reports_on_branch, report_claim_findings, run_revision,
+)
 from agents.output_validation import validate_files
 from agents.pilot_board import (
     TODO,
@@ -38,13 +40,6 @@ from agents.pilot_board import (
 from agents.pilot_git_agent import PilotGitError, branch_role
 
 TIMESTAMP = re.compile(r"_(\d{8}_\d{6}_\d{6})\.json$")
-
-# <task>_<role>_<timestamp>_report.json is the first patch of an attempt (role =
-# backend, frontend or docs); a label such as fix1_ or revise1_ before the timestamp
-# marks a later change.
-AGENT_REPORT = re.compile(
-    r"_(?P<role>backend|frontend|docs)_(?P<label>[a-z]+\d+_)?(?P<timestamp>\d{8}_\d{6}_\d{6})_report\.json$"
-)
 
 
 def latest_test_report(pilot_root, branch_files=None):
@@ -63,30 +58,6 @@ def latest_test_report(pilot_root, branch_files=None):
         return None
     newest = max(reports, key=lambda path: TIMESTAMP.search(path.name).group(1))
     return CorrectionLoopReport.model_validate_json(newest.read_text(encoding="utf-8"))
-
-
-def agent_reports_on_branch(git_agent, pilot_root, task_id, role="backend"):
-    """The reports of this role's agent for this task and attempt, oldest first."""
-    found = []
-    for path in git_agent.files_added_on_branch("outputs/proposed_changes/"):
-        name = PurePosixPath(path).name
-        match = AGENT_REPORT.search(name)
-        if match and name.startswith(f"{task_id}_{role}_") and (Path(pilot_root) / path).is_file():
-            found.append((match["timestamp"], match["label"], name, path))
-    found.sort(key=lambda item: item[0])
-
-    # A branch also keeps the records of earlier failed attempts as evidence.
-    # This attempt starts at its newest first patch, so skip what came before it.
-    first_patches = [index for index, item in enumerate(found) if item[1] is None]
-    if first_patches:
-        found = found[first_patches[-1]:]
-
-    reports = []
-    for _timestamp, _label, name, path in found:
-        data = json.loads((Path(pilot_root) / path).read_text(encoding="utf-8"))
-        if data.get("task_id") == task_id:
-            reports.append({**data, "file_name": name})
-    return reports
 
 
 def write_decision_record(pilot_root, task_id, payload, gate="H3"):
@@ -209,9 +180,10 @@ DOCS_PREFIX = "pilot/docs/"
 
 
 def document_checks(git_agent, pilot_root):
-    """The automatic reference checks on the documents the branch added or changed."""
+    """The automatic reference checks on the documents the branch added or changed,
+    plus R1 and R3 on the Documentation Agent's newest report (I6: T1 docs case)."""
     documents = git_agent.files_added_on_branch(DOCS_PREFIX)
-    return documents, validate_files(pilot_root, documents)
+    return documents, validate_files(pilot_root, documents) + report_claim_findings(git_agent, pilot_root)
 
 
 def show_document_review(task, summary, documents, findings, agent_reports=()):

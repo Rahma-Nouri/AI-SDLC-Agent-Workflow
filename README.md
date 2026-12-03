@@ -38,7 +38,7 @@ H2  approve architecture (task coverage is validated automatically); revise = no
  │  after the human approves the list
  ├─ Testing Agent runs the agent's tests; on failure ONE automatic fix
  │  (tests are frozen), then the tests run again
- ├─ Automatic checks warn about missing packages and unclosed resources
+ ├─ Automatic checks warn about missing packages, unclosed resources, overstated criteria and removed assertions
  │
 H3  the human reviews commits, files, test evidence and warnings:
      approve → the agent merges into pilot/main, pushes, comments on the issue

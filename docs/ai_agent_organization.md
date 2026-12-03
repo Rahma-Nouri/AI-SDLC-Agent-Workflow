@@ -38,7 +38,7 @@ The pilot project is the **AI-Powered Adaptive Exam Preparation System**. The pi
 |---|---|---|
 | Correction loop | `agents/correction_loop.py` | Tests → one automatic fix (tests frozen) → tests; H3 revisions; produces the `CorrectionLoopReport` |
 | Pilot Environment | `agents/pilot_environment.py` | The pilot's own `.venv`; installs packages only after the human approves the list (asked again only when it changes); refuses pip options |
-| Output validation | `agents/output_validation.py` | Automatic checks on the agent's code: imports vs requirements, unclosed resources. Warnings only, shown at H3 |
+| Output validation | `agents/output_validation.py` | Automatic checks. Code: imports vs requirements (A), unclosed resources (B). Documents: paths (C) and code names (D) that do not exist. Agent report (I6): "addressed" criteria with a strong claim word (R1, a hint only), with no existing test named (R2, code agents), or weakened by the agent's own words (R3). Fixes and revisions: assert lines removed whose values no test checks any more (R4). Warnings only: loop report, end of the run, H3 screen |
 | H3 review | `agents/h3_review.py` | Shows the evidence, takes the human's decision, lets the agents carry it out; saves every decision as a record |
 | Agent contracts | `agents/agent_contracts.py` | Pydantic models for agent results, so outputs are validated, not trusted |
 | Ticket Quality Checker | `agents/ticket_quality_checker.py` | Checks task quality; not yet connected to the main flow |

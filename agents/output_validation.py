@@ -15,11 +15,26 @@ D. docs_names: a code name in `backticks` (a function such as `get_engine()`,
    a class such as `ExamSession`, or `Class.method`) that is not defined,
    imported or used anywhere in the pilot's Python code.
 
+For the agent's own report (I6), three checks look for acceptance criteria
+marked "addressed" that are probably overstated:
+
+R1. criteria_strong_claim: the criterion uses a strong word (all, benchmark,
+    without, approved...). Only a hint: read the proving test yourself.
+R2. criteria_no_test: a code agent's evidence names no test that exists.
+R3. criteria_hedge: the evidence or an assumption weakens the claim itself
+    (proposed, waiting, fallback, only...).
+
+And one check on revisions and fixes that changed test files (I6):
+
+R4. removed_assertions: assert lines were removed, and values they checked
+    are no longer checked by any test.
+
 The checks only WARN. They are simple rules (heuristics), so they can be
 wrong; the human sees the warnings at H3 and makes the decision.
 """
 
 import ast
+import difflib
 import re
 import sys
 from pathlib import Path, PurePosixPath
@@ -49,7 +64,10 @@ CLOSING_METHODS = {"close", "dispose"}
 
 
 class ValidationFinding(ContractModel):
-    check: Literal["imports_vs_requirements", "unclosed_resources", "docs_paths", "docs_names"]
+    check: Literal[
+        "imports_vs_requirements", "unclosed_resources", "docs_paths", "docs_names",
+        "criteria_strong_claim", "criteria_no_test", "criteria_hedge", "removed_assertions",
+    ]
     file: str
     line: int
     message: str
@@ -274,6 +292,135 @@ def check_markdown_references(relative, text, files, names):
                     message=f"`{token}` does not exist in the pilot workspace",
                 ))
     return findings
+
+
+# --- I6, R1-R3: overstated acceptance criteria in the agent's report ----------
+
+# R1: words that promise more than one small test usually proves. Real cases:
+# T1 docs "documented and approved" and "all service contracts"; T2 attempt-1
+# and attempt-2 "benchmarked" and "without structural corruption".
+STRONG_WORDS = re.compile(
+    r"\b(?:all|every|without|fully|approved)\b|\b(?:benchmark|compar|complete)\w*|\b100%",
+    re.IGNORECASE,
+)
+# R3: words that take the claim back. Real cases: T1 docs evidence "Status
+# 'Proposed - waiting for human approval'" for "approved"; T2 attempt-1
+# assumption "may run with lightweight native stream parsing fallback".
+HEDGE_WORDS = re.compile(
+    r"\b(?:proposed|waiting|not yet|only|partial\w*|fallback\w*|mock\w*|stub\w*|todo)\b",
+    re.IGNORECASE,
+)
+# R2 applies only to agents that write tests (the Documentation Agent writes none).
+CODE_ROLES = {"backend", "frontend"}
+PYTHON_TEST = re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)", re.MULTILINE)
+JS_TEST = re.compile(r"\b(?:it|test)\(\s*(['\"`])(.+?)\1")
+JS_TEST_FILE = re.compile(r"\.(?:test|spec)\.[jt]sx?$")
+
+
+def known_test_names(pilot_root):
+    """Names of the tests in the pilot workspace: test_ functions and Vitest titles."""
+    names = set()
+    for path in Path(pilot_root).rglob("*"):
+        if IGNORED_FOLDERS & set(path.relative_to(pilot_root).parts) or not path.is_file():
+            continue
+        is_python = path.suffix == ".py" and path.name.startswith("test_")
+        if not (is_python or JS_TEST_FILE.search(path.name)):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        names.update(PYTHON_TEST.findall(text) if is_python else (title for _quote, title in JS_TEST.findall(text)))
+    return names
+
+
+def unique_matches(pattern, text):
+    return list(dict.fromkeys(match.group(0).lower() for match in pattern.finditer(text or "")))
+
+
+def check_report_claims(report_file, report, role, known_tests):
+    """R1-R3 on one agent report (a dict). line = the criterion's or assumption's number."""
+    findings = []
+
+    def warn(check, line, message):
+        findings.append(ValidationFinding(check=check, file=report_file, line=line, message=message))
+
+    for number, item in enumerate(report.get("acceptance_criteria") or [], start=1):
+        if item.get("status") != "addressed":
+            continue
+        criterion, evidence = item.get("criterion") or "", item.get("evidence") or ""
+        label = f"criterion {number} '{criterion[:60]}'"
+        for word in unique_matches(STRONG_WORDS, criterion):
+            warn("criteria_strong_claim", number, f"{label}: strong claim '{word}' - check that a test really proves it")
+        # T2 attempt-1: "benchmarked in tests/test_backend_parser.py" names a file, not a test.
+        if role in CODE_ROLES and not any(name in evidence for name in known_tests):
+            warn("criteria_no_test", number, f"{label}: addressed, but the evidence names no existing test")
+        for word in unique_matches(HEDGE_WORDS, evidence):
+            warn("criteria_hedge", number, f"{label}: addressed, but the evidence says '{word}'")
+
+    for number, assumption in enumerate(report.get("assumptions") or [], start=1):
+        for word in unique_matches(HEDGE_WORDS, assumption):
+            warn("criteria_hedge", number,
+                 f"assumption {number} says '{word}': check that no 'addressed' criterion depends on it")
+    return findings
+
+
+# --- I6, R4: assertions removed by a fix or revision -----------------------------
+
+# Real case: the H3 revision 2c35be0 on agent/T2-attempt-2 removed 12 assert lines
+# and added 15, so a simple count looked better, yet "Section A: Algorithms" and
+# three more expected values were no longer checked anywhere.
+ASSERT_LINE = re.compile(r"^\s*(?:self\.)?assert|\bexpect\(")
+STRING_LITERAL = re.compile(r"""(["'])((?:\\.|(?!\1).){3,}?)\1""")
+MAX_LISTED = 6
+
+
+def literals_still_checked(path, text):
+    """String values used inside test functions (Python) or on expect/assert lines (others).
+
+    Helper functions do not count: the T2 PDF generator still draws
+    "Section A: Algorithms", but no test checks it any more.
+    """
+    if path.endswith(".py"):
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            tree = None
+        if tree is not None:
+            return {
+                node.value
+                for function in ast.walk(tree)
+                if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and function.name.startswith("test")
+                for node in ast.walk(function)
+                if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            }
+    return {literal for line in text.splitlines() if ASSERT_LINE.search(line) for _q, literal in STRING_LITERAL.findall(line)}
+
+
+def check_removed_assertions(path, old_text, new_text, commit):
+    """R4 for one test file changed by a fix or revision commit."""
+    removed, added = [], []
+    for line in difflib.unified_diff(old_text.splitlines(), new_text.splitlines(), lineterm="", n=0):
+        if line.startswith(("---", "+++", "@@")):
+            continue
+        if ASSERT_LINE.search(line[1:]):
+            (removed if line.startswith("-") else added).append(line[1:])
+    if not removed:
+        return []
+
+    kept = literals_still_checked(path, new_text)
+    lost = list(dict.fromkeys(
+        literal for line in removed for _q, literal in STRING_LITERAL.findall(line)
+        if not any(literal in value for value in kept)
+    ))
+    if not lost and len(added) >= len(removed):
+        return []  # rewritten, but every checked value is still checked
+    message = f"commit {commit}: {len(removed)} assert lines removed, {len(added)} added"
+    if lost:
+        shown = ", ".join(repr(value) for value in lost[:MAX_LISTED])
+        more = f" and {len(lost) - MAX_LISTED} more" if len(lost) > MAX_LISTED else ""
+        message += f"; no longer checked by any test: {shown}{more}"
+    return [ValidationFinding(check="removed_assertions", file=path, line=0, message=message)]
 
 
 # --- running the checks -------------------------------------------------------
