@@ -414,6 +414,11 @@ Rules:
 - frontend_folder must start with pilot/app/frontend.
 - Give one reason per choice, at least one alternative considered, and at
   least one risk.
+- List in "packages" every npm package the frontend needs (framework, build
+  tool, test runner, test helpers, type definitions), each with its
+  package.json section (dependencies or devDependencies) and the version you
+  would use as architect_version. The workflow looks up the current versions
+  on npm; the human approves the final ones.
 - Do not invent requirements. Do not generate application source code.
 """
 
@@ -422,7 +427,7 @@ Rules:
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                response_json_schema=UiStackProposal.model_json_schema(),
+                response_json_schema=self.ui_stack_schema(),
             ),
         )
 
@@ -435,4 +440,16 @@ Rules:
                 "The Software Architect Agent returned an empty UI stack proposal."
             )
 
-        return UiStackProposal.model_validate_json(response_text)
+        proposal = UiStackProposal.model_validate_json(response_text)
+        if not proposal.packages:
+            raise ValueError("The UI stack proposal lists no npm packages.")
+        # Versions are never the Architect's: the workflow fills them at H2b (I9).
+        return proposal.model_copy(update={"versions": {}})
+
+    @staticmethod
+    def ui_stack_schema():
+        """The proposal schema for Gemini: packages required, no "versions" (I9)."""
+        schema = UiStackProposal.model_json_schema()
+        schema["properties"].pop("versions")
+        schema["required"] = [*schema.get("required", []), "packages"]
+        return schema

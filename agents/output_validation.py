@@ -29,12 +29,18 @@ And one check on revisions and fixes that changed test files (I6):
 R4. removed_assertions: assert lines were removed, and values they checked
     are no longer checked by any test.
 
+And one check on the frontend's package.json (I9):
+
+V. package_versions: a package has another version than the one approved at
+   H2b (ui_stack.versions), or is not in the approved package list.
+
 The checks only WARN. They are simple rules (heuristics), so they can be
 wrong; the human sees the warnings at H3 and makes the decision.
 """
 
 import ast
 import difflib
+import json
 import re
 import sys
 from pathlib import Path, PurePosixPath
@@ -67,6 +73,7 @@ class ValidationFinding(ContractModel):
     check: Literal[
         "imports_vs_requirements", "unclosed_resources", "docs_paths", "docs_names",
         "criteria_strong_claim", "criteria_no_test", "criteria_hedge", "removed_assertions",
+        "package_versions",
     ]
     file: str
     line: int
@@ -455,6 +462,49 @@ def check_removed_assertions(path, old_text, new_text, commit):
     return [ValidationFinding(check="removed_assertions", file=path, line=0, message=message)]
 
 
+# --- V: package versions (I9) --------------------------------------------------
+
+SNAPSHOT = ("outputs", "approved_context", "current_approved_context.json")
+
+
+def approved_ui_stack(pilot_root):
+    """The snapshot's ui_stack, or {} when there is none or it cannot be read."""
+    try:
+        snapshot = json.loads(Path(pilot_root).joinpath(*SNAPSHOT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    ui_stack = snapshot.get("ui_stack") if isinstance(snapshot, dict) else None
+    return ui_stack if isinstance(ui_stack, dict) else {}
+
+
+def check_package_versions(path, text, versions):
+    """package.json against the versions approved at H2b. No versions: nothing to check."""
+    if not versions:
+        return []
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    lines = text.splitlines()
+
+    def line_of(name):
+        return next((number for number, line in enumerate(lines, 1) if f'"{name}"' in line), 0)
+
+    findings = []
+    for section in ("dependencies", "devDependencies"):
+        values = data.get(section) if isinstance(data, dict) else None
+        for name, version in (values.items() if isinstance(values, dict) else ()):
+            approved = versions.get(name)
+            if approved is None:
+                message = f"{name} ({section}) is not in the package list approved at H2b"
+            elif version != approved:
+                message = f"{name} is '{version}', but H2b approved '{approved}'"
+            else:
+                continue
+            findings.append(ValidationFinding(check="package_versions", file=path, line=line_of(name), message=message))
+    return findings
+
+
 # --- running the checks -------------------------------------------------------
 
 def validate_files(pilot_root, changed_paths):
@@ -465,6 +515,12 @@ def validate_files(pilot_root, changed_paths):
     local_roots = {entry.stem if entry.suffix == ".py" else entry.name for entry in pilot_root.iterdir()}
 
     findings = []
+    ui_stack = approved_ui_stack(pilot_root)
+    package_json = f"{ui_stack.get('frontend_folder', '')}/package.json"
+    if ui_stack.get("versions") and package_json in changed_paths and (pilot_root / package_json).is_file():
+        text = (pilot_root / package_json).read_text(encoding="utf-8")
+        findings += check_package_versions(package_json, text, ui_stack["versions"])
+
     markdown = [relative for relative in sorted(changed_paths) if relative.endswith(".md")]
     if markdown:
         files = pilot_files(pilot_root)

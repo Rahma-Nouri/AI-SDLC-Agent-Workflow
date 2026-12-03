@@ -1578,8 +1578,11 @@ def run_sync_pilot_issues(project_root, orchestrator, github_client=None):
     return result
 
 
-def run_h2b_ui_stack_command(project_root, orchestrator, architect=None, ask=input):
-    """H2b: the Architect proposes the UI stack and the human decides."""
+def run_h2b_ui_stack_command(project_root, orchestrator, architect=None, ask=input, lookup_versions=None):
+    """H2b: the Architect proposes the UI stack and the human decides.
+
+    lookup_versions replaces "npm view" in the tests (I9).
+    """
 
     project_root = Path(project_root)
     snapshot_path = (
@@ -1627,6 +1630,7 @@ def run_h2b_ui_stack_command(project_root, orchestrator, architect=None, ask=inp
             },
         ),
         ask=ask,
+        lookup_versions=lookup_versions,
     )
 
 
@@ -1727,6 +1731,8 @@ def run_frontend_patch(
     if not ui_stack_fits_architecture(snapshot, architecture, ask):
         print("\nStopped. No Gemini request was made and no agent branch was created.")
         return None
+    if not ui_stack.versions:
+        print("\nNote: this UI stack was approved before I9 and has no approved package versions, so they are not checked.")
     task = next((item for item in snapshot["tasks"] if item.get("task_id") == task_id), None)
     if task is None:
         print(f"\nTask {task_id} is not in the approved backlog.")

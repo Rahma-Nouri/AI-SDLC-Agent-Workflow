@@ -247,6 +247,20 @@ class FrontendDeveloperAgent(BackendDeveloperAgent):
 
         return shown, sorted(omitted)
 
+    @staticmethod
+    def _version_rules(ui_stack):
+        """I9: the package versions approved at H2b, or the old rule for a stack from before I9."""
+        if not ui_stack.versions:
+            return "- Pin only versions you are sure exist. Put uncertainty in unresolved_issues. Do not create a lock file."
+        lines = [
+            "- package.json must use exactly these packages and versions (approved by the human at H2b),",
+            "  in these sections. Do not add, remove or change any of them. Do not create a lock file.",
+        ]
+        for package in ui_stack.packages:
+            if package.name in ui_stack.versions:
+                lines.append(f'  - {package.section}: "{package.name}": "{ui_stack.versions[package.name]}"')
+        return "\n".join(lines)
+
     @classmethod
     def _build_prompt(cls, task, architecture, ui_stack, shown_files, omitted_files, instructions):
         folder = ui_stack.frontend_folder
@@ -280,7 +294,7 @@ Rules:
 - Show this advisory text wherever AI feedback or grading results appear, and on the exam screen: "AI feedback is advisory. Review model answers for authoritative validation."
 - Write {ui_stack.test_runner} tests inside {folder}/ that check concrete behavior of this task, and list them in tests_added.
 - package.json must be valid JSON, and its "test" script must run {ui_stack.test_runner} once and exit, without watch mode.
-- Pin only versions you are sure exist. Put uncertainty in unresolved_issues. Do not create a lock file.
+{cls._version_rules(ui_stack)}
 - Treat the supplied approved task and its acceptance criteria as the source of truth.
 - Mark a criterion that needs the real backend as not_addressed, even if the mock imitates it.
 - Make the smallest change that addresses this task; do not implement future tasks.

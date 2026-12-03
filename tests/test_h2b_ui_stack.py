@@ -33,6 +33,14 @@ def proposal_data(**changes):
     }
 
 
+# I9: the packages as the Architect names them (versions = its guesses, from T7).
+ARCHITECT_PACKAGES = [
+    {"name": "react", "section": "dependencies", "architect_version": "^18.2.0"},
+    {"name": "vite", "section": "devDependencies", "architect_version": "^5.1.4"},
+    {"name": "vitest", "section": "devDependencies", "architect_version": "^1.3.1"},
+]
+
+
 class FakeArchitect:
     """Returns the prepared answers in order and remembers every call."""
 
@@ -128,7 +136,8 @@ def test_approve_stores_the_ui_stack_and_a_record(tmp_path):
 
     assert outcome["decision"] == "approve"
     snapshot = read_snapshot(pilot)
-    assert snapshot["ui_stack"] == proposal_data()
+    # A proposal without packages (as before I9): no versions are added.
+    assert snapshot["ui_stack"] == {**proposal_data(), "packages": [], "versions": {}}
     assert snapshot["plan"] == "The approved plan"  # the rest stays
     # The Architect works from the approved snapshot (decision C1).
     assert architect.calls[0]["architecture"] == "# The approved architecture"
@@ -136,7 +145,7 @@ def test_approve_stores_the_ui_stack_and_a_record(tmp_path):
     assert architect.calls[0]["tasks"][0]["task_id"] == "T7"
     records = read_records(pilot)
     assert [record["decision"] for record in records] == ["approve"]
-    assert records[0]["gate"] == "H2b" and records[0]["proposal"] == proposal_data()
+    assert records[0]["gate"] == "H2b" and records[0]["proposal"] == snapshot["ui_stack"]
     assert orchestrator.workflow_state["ui_stack_approved"] is True
 
 
@@ -304,7 +313,7 @@ def test_rejecting_a_new_proposal_keeps_the_stored_ui_stack(tmp_path):
 
 
 def test_architect_makes_one_request_with_spec_architecture_and_tasks():
-    architect = real_architect(json.dumps(proposal_data()))
+    architect = real_architect(json.dumps(proposal_data(packages=ARCHITECT_PACKAGES)))
     tasks = [{"task_id": "T7", "title": "Practice Exam Execution Interface"}]
 
     proposal = architect.propose_ui_stack("# The spec", "# The architecture", tasks)
@@ -318,7 +327,7 @@ def test_architect_makes_one_request_with_spec_architecture_and_tasks():
 
 
 def test_architect_revision_prompt_has_the_feedback_and_the_previous_proposal():
-    architect = real_architect(json.dumps(proposal_data()))
+    architect = real_architect(json.dumps(proposal_data(packages=ARCHITECT_PACKAGES)))
     previous = UiStackProposal(**proposal_data(build_tool="Webpack"))
 
     architect.propose_ui_stack("# Spec", "# Architecture", [], previous_proposal=previous, feedback="Please use Vite")

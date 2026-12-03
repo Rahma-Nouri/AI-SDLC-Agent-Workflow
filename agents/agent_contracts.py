@@ -1,7 +1,8 @@
+import re
 from pathlib import PurePosixPath
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 
 class ContractModel(BaseModel):
@@ -177,6 +178,29 @@ class UiStackReasons(ContractModel):
     frontend_folder: str = Field(min_length=1)
 
 
+# An npm registry package name, optionally scoped: "vitest", "@vitejs/plugin-react".
+NPM_PACKAGE_NAME = re.compile(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$")
+
+
+class UiPackage(ContractModel):
+    """One npm package of the UI stack (I9). The Architect names it; its version is
+    only the Architect's guess, shown at H2b next to the current version on npm."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=1)
+    section: Literal["dependencies", "devDependencies"]
+    architect_version: str = Field(min_length=1)
+
+    @field_validator("name")
+    @classmethod
+    def must_be_an_npm_name(cls, value):
+        # Also keeps the name safe to pass to "npm view".
+        if not NPM_PACKAGE_NAME.match(value):
+            raise ValueError(f"'{value}' is not an npm package name")
+        return value
+
+
 class UiStackProposal(ContractModel):
     """The Architect's UI stack proposal, reviewed by the human at gate H2b."""
 
@@ -191,6 +215,20 @@ class UiStackProposal(ContractModel):
     reasons: UiStackReasons
     alternatives_considered: list[str] = Field(min_length=1)
     risks: list[str] = Field(min_length=1)
+    # I9. Empty in a UI stack approved before I9 (the real Architect must list packages).
+    packages: list[UiPackage] = Field(default_factory=list)
+    # I9: package -> version approved at H2b. Filled by the workflow, never by the Architect.
+    versions: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def versions_belong_to_listed_packages(self):
+        names = [package.name for package in self.packages]
+        if len(names) != len(set(names)):
+            raise ValueError("a package is listed twice")
+        unknown = sorted(set(self.versions) - set(names))
+        if unknown:
+            raise ValueError("versions for packages that are not listed: " + ", ".join(unknown))
+        return self
 
     @field_validator("frontend_folder")
     @classmethod
