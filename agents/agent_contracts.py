@@ -23,6 +23,12 @@ class LlmUsage(ContractModel):
     prompt_tokens: int | None
     output_tokens: int | None
     total_tokens: int | None
+    # I16 (optional: records from before I16 stay valid). attempts = requests sent
+    # for this call; duration includes the wait before a retry; error: "503", "429"...
+    attempts: int | None = None
+    duration_seconds: float | None = None
+    waited_seconds: float | None = None
+    error: str | None = None
 
 
 def llm_usage_from_response(response):
@@ -56,11 +62,21 @@ def sum_llm_usage(usages):
         values = [getattr(usage, field) for usage in usages]
         return None if None in values else sum(values)
 
+    def known_total(field):
+        # I16 fields: None when no usage has them (old records, test fakes).
+        values = [getattr(usage, field) for usage in usages if getattr(usage, field) is not None]
+        return round(sum(values), 1) if values else None
+
+    failures = [usage.error for usage in usages if usage.error]
     return LlmUsage(
         requests=sum(usage.requests for usage in usages),
         prompt_tokens=total("prompt_tokens"),
         output_tokens=total("output_tokens"),
         total_tokens=total("total_tokens"),
+        attempts=known_total("attempts"),
+        duration_seconds=known_total("duration_seconds"),
+        waited_seconds=known_total("waited_seconds"),
+        error=", ".join(failures) or None,
     )
 
 

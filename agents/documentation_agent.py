@@ -26,11 +26,11 @@ from pathlib import Path, PurePosixPath
 from google.genai import types
 from pydantic import ValidationError
 
+from agents.gemini_call import call_gemini_for
 from agents.agent_contracts import (
     ChangedFile,
     DocumentationModelResponse,
     DocumentationResult,
-    llm_usage_from_response,
 )
 from agents.backend_developer import BackendDeveloperAgent
 from agents.frontend_developer import markdown_section
@@ -134,7 +134,7 @@ class DocumentationAgent(BackendDeveloperAgent):
         document = DOC_TASKS[task_id]["document"]
 
         print("Sending the structured documentation request to Gemini...")
-        response = self.client.models.generate_content(
+        response = call_gemini_for(self,
             model=self.model,
             contents=self._build_prompt(task, work_package["architecture"], project_context, document,
                                         work_package["instructions"]),
@@ -145,8 +145,7 @@ class DocumentationAgent(BackendDeveloperAgent):
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             ),
         )
-        # Saved now, before any check can fail, so even a refused answer is counted.
-        self.last_llm_usage = llm_usage_from_response(response)
+        # call_gemini_for saved the usage already, so even a refused answer is counted.
 
         candidates = getattr(response, "candidates", None) or []
         finish_reason = getattr(candidates[0], "finish_reason", None) if candidates else None

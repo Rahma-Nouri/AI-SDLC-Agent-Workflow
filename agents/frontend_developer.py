@@ -19,12 +19,12 @@ from pathlib import PurePosixPath
 from google.genai import types
 from pydantic import ValidationError
 
+from agents.gemini_call import call_gemini_for
 from agents.agent_contracts import (
     ChangedFile,
     FrontendDeveloperModelResponse,
     FrontendDeveloperResult,
     UiStackProposal,
-    llm_usage_from_response,
 )
 from agents.backend_developer import BackendDeveloperAgent
 
@@ -162,7 +162,7 @@ class FrontendDeveloperAgent(BackendDeveloperAgent):
         shown_files, omitted_files = self._fit_existing_files(project_context["existing_files"])
 
         print("Sending the structured frontend change request to Gemini...")
-        response = self.client.models.generate_content(
+        response = call_gemini_for(self,
             model=self.model,
             contents=self._build_prompt(
                 task, architecture, ui_stack, shown_files, omitted_files, work_package["instructions"]
@@ -174,8 +174,7 @@ class FrontendDeveloperAgent(BackendDeveloperAgent):
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
             ),
         )
-        # Saved now, before any check can fail, so even a refused answer is counted.
-        self.last_llm_usage = llm_usage_from_response(response)
+        # call_gemini_for saved the usage already, so even a refused answer is counted.
 
         candidates = getattr(response, "candidates", None) or []
         finish_reason = getattr(candidates[0], "finish_reason", None) if candidates else None

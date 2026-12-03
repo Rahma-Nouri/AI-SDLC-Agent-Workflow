@@ -6,15 +6,14 @@ import re
 from pathlib import PurePosixPath
 
 from dotenv import load_dotenv
-from google import genai
 from google.genai import types
 from pydantic import ValidationError
 
+from agents.gemini_call import call_gemini_for, make_client
 from agents.agent_contracts import (
     BackendDeveloperModelResponse,
     BackendDeveloperResult,
     ChangedFile,
-    llm_usage_from_response,
 )
 
 
@@ -61,18 +60,8 @@ class BackendDeveloperAgent:
         if not api_key:
             raise ValueError("GEMINI_API_KEY is missing. Check your .env file.")
 
-        self.client = genai.Client(
-            api_key=api_key,
-            http_options=types.HttpOptions(
-                retry_options=types.HttpRetryOptions(
-                attempts=3,
-                initial_delay=1.0,
-                max_delay=4.0,
-                exp_base=2.0,
-                http_status_codes=[408, 429, 500, 502, 503, 504],
-                )
-            ),
-        )
+        # No hidden library retries; one visible retry in call_gemini (I16).
+        self.client = make_client(api_key)
 
 
     def create_patch(self, work_package):
@@ -117,7 +106,7 @@ class BackendDeveloperAgent:
         )
 
         print("Sending the structured backend change request to Gemini...")
-        response = self.client.models.generate_content(
+        response = call_gemini_for(self,
             model=self.model,
             contents=prompt,
             config=types.GenerateContentConfig(
@@ -138,8 +127,7 @@ class BackendDeveloperAgent:
             else None
         )
         usage = getattr(response, "usage_metadata", None)
-        # Saved now, before any check can fail, so even a refused answer is counted.
-        self.last_llm_usage = llm_usage_from_response(response)
+        # call_gemini_for saved the usage already, so even a refused answer is counted.
 
         reason_name = getattr(finish_reason, "name", str(finish_reason))
         print(f"Gemini finish reason: {reason_name}")

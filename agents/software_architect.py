@@ -3,10 +3,10 @@ import os
 import re
 
 from dotenv import load_dotenv
-from google import genai
 from google.genai import types
 
-from agents.agent_contracts import UiStackProposal, llm_usage_from_response
+from agents.agent_contracts import UiStackProposal
+from agents.gemini_call import call_gemini_for, make_client
 
 
 class SoftwareArchitectAgent:
@@ -31,7 +31,7 @@ class SoftwareArchitectAgent:
                 "GEMINI_API_KEY is missing. Check your .env file."
             )
 
-        self.client = genai.Client(api_key=api_key)
+        self.client = make_client(api_key)  # I16: no hidden retries, a timeout
         self.model = "gemini-3.8-flash"
         # Usage of the latest Gemini request (saved in the H2 / H2b records).
         self.last_llm_usage = None
@@ -266,12 +266,11 @@ Important constraints:
 Return the architecture document in Markdown.
 """
 
-        response = self.client.models.generate_content(
+        response = call_gemini_for(self,
             model=self.model,
             contents=prompt,
         )
 
-        self.last_llm_usage = llm_usage_from_response(response)
 
         architecture = getattr(response, "text", None)
 
@@ -334,12 +333,11 @@ Rules:
 Return the architecture document in Markdown.
 """
 
-        response = self.client.models.generate_content(
+        response = call_gemini_for(self,
             model=self.model,
             contents=prompt,
         )
 
-        self.last_llm_usage = llm_usage_from_response(response)
 
         revised = getattr(response, "text", None)
 
@@ -422,7 +420,7 @@ Rules:
 - Do not invent requirements. Do not generate application source code.
 """
 
-        response = self.client.models.generate_content(
+        response = call_gemini_for(self,
             model=self.model,
             contents=prompt,
             config=types.GenerateContentConfig(
@@ -431,7 +429,6 @@ Rules:
             ),
         )
 
-        self.last_llm_usage = llm_usage_from_response(response)
 
         response_text = getattr(response, "text", None)
 

@@ -145,7 +145,7 @@ def test_revise_on_t2_uses_t2_everywhere_and_runs_only_t2_tests(tmp_path, approv
 
     # The revision's Gemini usage is saved in the committed report.
     usage = json.loads((repo / saved).read_text(encoding="utf-8"))["llm_usage"]
-    assert usage == {"requests": 1, "prompt_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}
+    assert {key: usage[key] for key in ("requests", "prompt_tokens", "output_tokens", "total_tokens")} == {"requests": 1, "prompt_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}
 
 
 def test_frozen_tests_reject_a_revision_that_changes_a_t2_test(tmp_path, approve_h2):

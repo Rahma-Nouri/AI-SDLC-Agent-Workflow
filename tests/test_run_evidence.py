@@ -173,7 +173,9 @@ def test_backend_report_has_the_gemini_usage(tmp_path):
     _patch_path, report_path = workflow_main.save_patch_proposal(patch_result, tmp_path)
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    assert report["llm_usage"] == {"requests": 1, "prompt_tokens": 1200, "output_tokens": 300, "total_tokens": 1750}
+    # I16 adds attempts/duration/wait; the token counts are unchanged.
+    assert {key: report["llm_usage"][key] for key in ("requests", "prompt_tokens", "output_tokens", "total_tokens")} == {"requests": 1, "prompt_tokens": 1200, "output_tokens": 300, "total_tokens": 1750}
+    assert report["llm_usage"]["attempts"] == 1 and report["llm_usage"]["error"] is None
 
 
 def test_missing_usage_data_is_saved_as_null_not_guessed(tmp_path):
@@ -182,7 +184,7 @@ def test_missing_usage_data_is_saved_as_null_not_guessed(tmp_path):
     _patch_path, report_path = workflow_main.save_patch_proposal(agent.create_patch(valid_work_package()), tmp_path)
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    assert report["llm_usage"] == {"requests": 1, "prompt_tokens": None, "output_tokens": None, "total_tokens": None}
+    assert {key: report["llm_usage"][key] for key in ("requests", "prompt_tokens", "output_tokens", "total_tokens")} == {"requests": 1, "prompt_tokens": None, "output_tokens": None, "total_tokens": None}
 
 
 def test_a_refused_answer_still_counts_its_tokens():
@@ -191,7 +193,8 @@ def test_a_refused_answer_still_counts_its_tokens():
     with pytest.raises(ValueError):
         agent.create_patch(valid_work_package())
 
-    assert agent.last_llm_usage == LlmUsage(requests=1, prompt_tokens=1200, output_tokens=300, total_tokens=1750)
+    assert agent.last_llm_usage.model_dump(include={"requests", "prompt_tokens", "output_tokens", "total_tokens"}) == {
+        "requests": 1, "prompt_tokens": 1200, "output_tokens": 300, "total_tokens": 1750}
 
 
 def test_usage_sums_and_unknown_counts():
@@ -276,7 +279,8 @@ def test_h2_revise_record_has_the_architects_usage(tmp_path):
     [record_path] = (repo / "outputs" / "approvals").glob("architecture_H2_revise_*.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))
     # The fake Gemini reports no usage: one request, token counts null.
-    assert record["llm_usage"] == {"requests": 1, "prompt_tokens": None, "output_tokens": None, "total_tokens": None}
+    assert {key: record["llm_usage"][key] for key in ("requests", "prompt_tokens", "output_tokens", "total_tokens")} == {"requests": 1, "prompt_tokens": None, "output_tokens": None, "total_tokens": None}
+    assert record["llm_usage"]["attempts"] == 1  # I16
 
 
 # --- 3. the H2 approve record --------------------------------------------------------

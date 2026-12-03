@@ -1,10 +1,10 @@
 import json
 import os
-import time
 from collections import defaultdict, deque
 
 from dotenv import load_dotenv
-from google import genai
+
+from agents.gemini_call import call_gemini_for, make_client
 
 
 class OrchestratorAgent:
@@ -23,19 +23,18 @@ class OrchestratorAgent:
     Specialized agents remain responsible for their own domain-specific work.
     """
 
-    def __init__(self, model=None, max_retries=3, retry_delay=5):
+    def __init__(self, model=None):
         load_dotenv()
 
         api_key = os.getenv("GEMINI_API_KEY")
         if not api_key:
             raise ValueError("GEMINI_API_KEY was not found.")
 
-        self.client = genai.Client(api_key=api_key)
+        self.client = make_client(api_key)  # I16: no hidden retries, a timeout
+        self.last_llm_usage = None
         self.model = model or os.getenv(
             "GEMINI_MODEL", "gemini-3.8-flash"
         )
-        self.max_retries = max_retries
-        self.retry_delay = retry_delay
 
         # In-memory workflow state for the current process.
         # Persistent storage will be needed for recovery across restarts.
@@ -55,31 +54,14 @@ class OrchestratorAgent:
     # ---------------------------------------------------------
 
     def _generate_text(self, prompt):
-        """Generate text with retries and basic response validation."""
+        """One Gemini request (call_gemini retries a 503 once, visibly; I16)."""
 
-        for attempt in range(self.max_retries):
-            try:
-                response = self.client.models.generate_content(
-                    model=self.model,
-                    contents=prompt,
-                )
+        response = call_gemini_for(self, model=self.model, contents=prompt)
 
-                if not response.text or not response.text.strip():
-                    raise ValueError("Gemini returned an empty response.")
+        if not response.text or not response.text.strip():
+            raise ValueError("Gemini returned an empty response.")
 
-                return response.text.strip()
-
-            except Exception as error:
-                print(
-                    f"Gemini request failed "
-                    f"(attempt {attempt + 1}/{self.max_retries}): {error}"
-                )
-
-                if attempt < self.max_retries - 1:
-                    print(f"Retrying in {self.retry_delay} seconds...")
-                    time.sleep(self.retry_delay)
-                else:
-                    raise
+        return response.text.strip()
 
     # ---------------------------------------------------------
     # 1. Requirements analysis and planning
