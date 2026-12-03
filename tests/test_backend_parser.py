@@ -1,5 +1,4 @@
 import io
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +9,7 @@ from reportlab.pdfgen import canvas
 from pilot.app.backend.parser import (
     DocumentParser,
     CorruptedDocumentError,
+    UnsupportedFormatError,
     ExtractionResult,
     benchmark_extraction
 )
@@ -87,21 +87,43 @@ class TestDocumentParserPypdf(unittest.TestCase):
             self.assertIn("Explain the difference between process and thread.", result.text)
             self.assertEqual(result.page_count, 1)
 
-    def test_multi_column_pdf_extraction_extracts_both_columns(self):
+    def test_multi_column_pdf_extraction_and_reading_order(self):
         two_col_pdf = generate_two_column_pdf_bytes()
         result = self.parser.parse_bytes(two_col_pdf, filename_hint="two_column_exam.pdf")
 
-        # Verify content from left column
-        self.assertIn("Section A: Algorithms", result.text)
-        self.assertIn("Question 1: What is Quicksort complexity", result.text)
-        self.assertIn("Option A: O(n log n)", result.text)
-        self.assertIn("Question 2: Define dynamic programming", result.text)
+        # Assert multi-column layout is detected
+        self.assertEqual(result.layout_detected, "multi_column")
 
-        # Verify content from right column
-        self.assertIn("Section B: Systems Architecture", result.text)
-        self.assertIn("Question 3: Describe cache line replacement", result.text)
-        self.assertIn("Option A: LRU Policy", result.text)
-        self.assertIn("Question 4: What is virtual memory address translation?", result.text)
+        # Assert reading order within each column
+        pos_q1 = result.text.find("Question 1: What is Quicksort complexity")
+        pos_q2 = result.text.find("Question 2: Define dynamic programming")
+        pos_q3 = result.text.find("Question 3: Describe cache line replacement")
+        pos_q4 = result.text.find("Question 4: What is virtual memory address translation?")
+
+        self.assertNotEqual(pos_q1, -1)
+        self.assertNotEqual(pos_q2, -1)
+        self.assertNotEqual(pos_q3, -1)
+        self.assertNotEqual(pos_q4, -1)
+
+        # Question 1 before Question 2, Question 3 before Question 4
+        self.assertLess(pos_q1, pos_q2)
+        self.assertLess(pos_q3, pos_q4)
+
+        # Assert layout mode keeps columns distinct with whitespace separation
+        # and no line combines question headers into a single corrupted line
+        for line in result.text.splitlines():
+            self.assertFalse(
+                "Question 1" in line and "Question 3" in line and "    " not in line,
+                "Columns merged together without separation."
+            )
+
+    def test_unsupported_binary_format_raises_gracefully(self):
+        binary_payload = b"\x00\x01\x02\x03\x04\x05BINARY_IMAGE_DATA"
+        with self.assertRaises(UnsupportedFormatError):
+            self.parser.parse_bytes(binary_payload, filename_hint="photo.png")
+
+        with self.assertRaises(UnsupportedFormatError):
+            self.parser.parse_bytes(binary_payload, filename_hint="archive.zip")
 
     def test_corrupted_empty_bytes_raises_gracefully(self):
         with self.assertRaises(CorruptedDocumentError):
@@ -116,7 +138,7 @@ class TestDocumentParserPypdf(unittest.TestCase):
         with self.assertRaises(CorruptedDocumentError):
             self.parser.parse_file("/path/to/definitely_nonexistent_exam_file.pdf")
 
-    def test_benchmark_extraction_measures_throughput(self):
+    def test_benchmark_extraction_compares_modes_and_measures_quality(self):
         docs = {
             "single_column.pdf": generate_single_column_pdf_bytes(),
             "multi_column.pdf": generate_two_column_pdf_bytes(),
@@ -124,12 +146,21 @@ class TestDocumentParserPypdf(unittest.TestCase):
         benchmarks = benchmark_extraction(docs)
         self.assertIn("single_column.pdf", benchmarks)
         self.assertIn("multi_column.pdf", benchmarks)
-        for doc_key in benchmarks:
-            entry = benchmarks[doc_key]
-            self.assertGreater(entry["char_count"], 0)
-            self.assertGreater(entry["page_count"], 0)
-            self.assertGreaterEqual(entry["duration_seconds"], 0.0)
-            self.assertGreater(entry["chars_per_sec"], 0)
+
+        two_col_bench = benchmarks["multi_column.pdf"]
+        self.assertIn("layout", two_col_bench)
+        self.assertIn("plain", two_col_bench)
+
+        layout_mode = two_col_bench["layout"]
+        plain_mode = two_col_bench["plain"]
+
+        self.assertGreater(layout_mode["char_count"], 0)
+        self.assertGreater(plain_mode["char_count"], 0)
+        self.assertGreaterEqual(layout_mode["duration_seconds"], 0.0)
+        self.assertGreaterEqual(plain_mode["duration_seconds"], 0.0)
+
+        # Layout mode preserves column gaps as whitespace, yielding more spacing
+        self.assertGreaterEqual(layout_mode["multi_column_separated_lines"], 3)
 
 
 if __name__ == "__main__":

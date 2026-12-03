@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 import pypdf
-from pypdf.errors import PdfReadError
 
 
 class DocumentParsingError(Exception):
@@ -36,7 +35,7 @@ class ExtractionResult:
 class DocumentParser:
     """
     Parser responsible for extracting text from academic documents (PDFs and plain text)
-    using pypdf without falling back to ad-hoc stream scrapers.
+    using pypdf with layout awareness and structural checks.
     """
 
     def parse_file(self, file_path: Union[str, Path]) -> ExtractionResult:
@@ -77,6 +76,7 @@ class DocumentParser:
     def parse_bytes(self, data: bytes, filename_hint: Optional[str] = None) -> ExtractionResult:
         """
         Parses in-memory binary data representing a PDF or text document.
+        Rejects arbitrary binary files or unsupported formats.
         """
         if not data or len(data) == 0:
             raise CorruptedDocumentError("Document content is empty.")
@@ -86,12 +86,20 @@ class DocumentParser:
 
         if is_pdf:
             return self._parse_pdf(data)
-        elif filename.endswith((".txt", ".text", ".md")) or not data.startswith(b"%PDF-"):
-            return self._parse_text_bytes(data)
-        else:
-            raise UnsupportedFormatError(f"Unsupported format for document: {filename_hint}")
 
-    def _parse_pdf(self, data: bytes) -> ExtractionResult:
+        text_extensions = (".txt", ".text", ".md")
+        has_text_ext = filename.endswith(text_extensions)
+
+        # If not PDF and not explicitly declared as text, check for binary null bytes
+        if not has_text_ext:
+            if b"\x00" in data[:1024]:
+                raise UnsupportedFormatError(f"Binary or unsupported file format: {filename_hint or 'unknown'}")
+            if filename and "." in filename and not has_text_ext:
+                raise UnsupportedFormatError(f"Unsupported format for document: {filename_hint}")
+
+        return self._parse_text_bytes(data)
+
+    def _parse_pdf(self, data: bytes, extraction_mode: str = "layout") -> ExtractionResult:
         if not data.startswith(b"%PDF-"):
             raise CorruptedDocumentError("Document does not have a valid PDF header (%PDF-).")
 
@@ -123,8 +131,10 @@ class DocumentParser:
         for page_idx, page in enumerate(reader.pages):
             page_text = ""
             try:
-                # layout mode preserves logical positioning and multi-column gaps
-                page_text = page.extract_text(extraction_mode="layout") or ""
+                if extraction_mode == "layout":
+                    page_text = page.extract_text(extraction_mode="layout") or ""
+                else:
+                    page_text = page.extract_text(extraction_mode="plain") or ""
             except Exception:
                 try:
                     page_text = page.extract_text() or ""
@@ -141,10 +151,10 @@ class DocumentParser:
             raise CorruptedDocumentError("PDF contains no extractable text content.")
 
         detected_layout = "single_column"
-        # Heuristic for multi-column detection: multiple lines with significant internal spacing
         multi_column_lines = 0
         for line in full_text.splitlines():
-            if len(line.strip()) > 20 and "    " in line.strip():
+            stripped = line.strip()
+            if len(stripped) > 20 and "    " in stripped:
                 multi_column_lines += 1
         if multi_column_lines >= 3:
             detected_layout = "multi_column"
@@ -209,21 +219,40 @@ class DocumentParser:
 
 def benchmark_extraction(sample_documents: Dict[str, bytes]) -> Dict[str, Dict[str, Any]]:
     """
-    Benchmarks parser throughput against provided documents.
+    Benchmarks parser throughput and extraction quality by comparing pypdf 'plain' mode
+    versus 'layout' mode on supplied documents.
     """
     parser = DocumentParser()
     benchmark_results: Dict[str, Dict[str, Any]] = {}
 
     for doc_name, content in sample_documents.items():
-        start_time = time.perf_counter()
-        result = parser.parse_bytes(content, filename_hint=doc_name)
-        duration = time.perf_counter() - start_time
-        benchmark_results[doc_name] = {
-            "duration_seconds": round(duration, 5),
-            "char_count": result.char_count,
-            "page_count": result.page_count,
-            "layout": result.layout_detected,
-            "chars_per_sec": round(result.char_count / max(duration, 0.00001), 2)
-        }
+        doc_bench: Dict[str, Any] = {}
+        is_pdf = content.startswith(b"%PDF-") or doc_name.lower().endswith(".pdf")
+
+        modes = ["layout", "plain"] if is_pdf else ["default"]
+        for mode in modes:
+            start_time = time.perf_counter()
+            if is_pdf:
+                result = parser._parse_pdf(content, extraction_mode=mode)
+            else:
+                result = parser.parse_bytes(content, filename_hint=doc_name)
+            duration = time.perf_counter() - start_time
+
+            # Quality metrics: multi-column preservation indicator
+            multi_col_indicator_lines = 0
+            for line in result.text.splitlines():
+                if len(line.strip()) > 20 and "    " in line.strip():
+                    multi_col_indicator_lines += 1
+
+            doc_bench[mode] = {
+                "duration_seconds": round(duration, 5),
+                "char_count": result.char_count,
+                "page_count": result.page_count,
+                "layout": result.layout_detected,
+                "chars_per_sec": round(result.char_count / max(duration, 0.00001), 2),
+                "multi_column_separated_lines": multi_col_indicator_lines
+            }
+
+        benchmark_results[doc_name] = doc_bench
 
     return benchmark_results
