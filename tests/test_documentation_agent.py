@@ -246,6 +246,30 @@ def test_reference_checks_ignore_routes_technology_names_and_mermaid_blocks(tmp_
     assert validate_files(tmp_path, ["doc.md"]) == []
 
 
+def test_columns_of_real_tables_pass_but_invented_tables_and_missing_files_still_warn(tmp_path):
+    # I7: like the real pilot, one table from SQLAlchemy and one from raw SQL.
+    backend = tmp_path / "pilot" / "app" / "backend"
+    backend.mkdir(parents=True)
+    (backend / "models.py").write_text(
+        'class User:\n    __tablename__ = "users"\n\n'
+        'SCHEMA = """\nCREATE TABLE IF NOT EXISTS documents (\n    id TEXT PRIMARY KEY\n)\n"""\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "requirements.txt").write_text("", encoding="utf-8")
+    (tmp_path / "doc.md").write_text(
+        "Foreign Key `users.id` and `documents.id`.\n"
+        "Answers go to `exam_attempt_answers.id`.\n"
+        "See `pilot/app/backend/missing.py`.\n",
+        encoding="utf-8",
+    )
+
+    findings = validate_files(tmp_path, ["doc.md"])
+
+    assert [(finding.line, finding.check) for finding in findings] == [(2, "docs_paths"), (3, "docs_paths")]
+    assert "`exam_attempt_answers.id`" in findings[0].message
+    assert "`pilot/app/backend/missing.py`" in findings[1].message
+
+
 # --- branch names ---------------------------------------------------------------
 
 @pytest.mark.parametrize(

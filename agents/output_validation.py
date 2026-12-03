@@ -205,6 +205,9 @@ FILE_ENDING = re.compile(r"\.[A-Za-z]{1,5}$")
 CALL_NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*\(\)$")
 DOTTED_NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$")
 CLASS_NAME = re.compile(r"^[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+$")
+# I7: a database column such as `users.id` (table.column).
+TABLE_COLUMN = re.compile(r"^([A-Za-z_]\w*)\.[A-Za-z_]\w*$")
+CREATE_TABLE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"`\[]?(\w+)", re.IGNORECASE)
 
 
 def pilot_files(pilot_root):
@@ -245,6 +248,27 @@ def defined_names(pilot_root, files):
     return names
 
 
+def table_names(pilot_root, files):
+    """The database tables the pilot's Python code defines: __tablename__ = "users"
+    (SQLAlchemy) and CREATE TABLE users (raw SQL)."""
+    tables = set()
+    for relative in files:
+        if not relative.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse((Path(pilot_root) / relative).read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError, OSError):
+            continue
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                    and any(isinstance(target, ast.Name) and target.id == "__tablename__" for target in node.targets)):
+                tables.add(node.value.value)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                tables.update(CREATE_TABLE.findall(node.value))
+    return tables
+
+
 def inline_code_spans(text):
     """(line number, `code` text) outside fenced code blocks such as Mermaid diagrams."""
     in_fence = False
@@ -264,12 +288,20 @@ def looks_like_path(token):
     return "/" in token or bool(FILE_ENDING.search(token))
 
 
-def check_markdown_references(relative, text, files, names):
-    """Checks C and D for one Markdown document."""
+def check_markdown_references(relative, text, files, names, tables=frozenset()):
+    """Checks C and D for one Markdown document. tables: the pilot's real table names."""
     basenames = {PurePosixPath(path).name for path in files}
     findings = []
 
     for line, token in inline_code_spans(text):
+        # I7: `users.id` names a column of a real table. Without this, ".id" looks like a
+        # file ending, and check C warned "`users.id` does not exist" (T1 docs, P2.3b).
+        # Only real tables pass: an invented `exam_attempt_answers.id` still warns.
+        # (The column itself is not checked.)
+        table_column = TABLE_COLUMN.match(token)
+        if table_column and table_column.group(1) in tables:
+            continue
+
         if CALL_NAME.match(token) or DOTTED_NAME.match(token) or CLASS_NAME.match(token):
             # For Base.metadata.create_all() the first and last parts must exist.
             parts = token.removesuffix("()").split(".")
@@ -437,10 +469,11 @@ def validate_files(pilot_root, changed_paths):
     if markdown:
         files = pilot_files(pilot_root)
         names = defined_names(pilot_root, files)
+        tables = table_names(pilot_root, files)
         for relative in markdown:
             path = pilot_root / relative
             if path.is_file():
-                findings += check_markdown_references(relative, path.read_text(encoding="utf-8"), files, names)
+                findings += check_markdown_references(relative, path.read_text(encoding="utf-8"), files, names, tables)
 
     for relative in sorted(changed_paths):
         path = pilot_root / relative
