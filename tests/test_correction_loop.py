@@ -138,6 +138,25 @@ def test_failing_tests_get_one_fix_on_the_same_branch(tmp_path):
     assert report.tests_generated == [TEST] and report.tests_run == [TEST]
 
 
+@pytest.mark.parametrize("feedback", ["Use the real pypdf and remove the fallback.", None])
+def test_the_fix_attempt_gets_the_initial_feedback_only_when_given(tmp_path, feedback):
+    repo = make_agent_branch(tmp_path)
+    backend = FakeBackendAgent(result(diff(CODE, BUGGY, FIXED), [CODE]))
+    first = result("unused", [CODE]).model_copy(update={"human_feedback_initial": feedback})
+
+    run_loop(repo, first, backend)
+
+    instructions = backend.work_packages[0]["instructions"]
+    block = "INSTRUCTION FROM THE HUMAN (given before this attempt)"
+    if feedback:
+        assert f"{block}\nThe human gave this feedback for this task:\n{feedback}" in instructions
+        # The human block comes first; the correction request and its frozen rule follow unchanged.
+        assert instructions.index(block) < instructions.index("CORRECTION REQUEST")
+    else:
+        assert block not in instructions
+    assert "CORRECTION REQUEST" in instructions and "The tests are FROZEN" in instructions
+
+
 def test_a_fix_that_changes_the_tests_is_rejected(tmp_path):
     repo = make_agent_branch(tmp_path)
     weakened = TEST_TEXT.replace("== 5", "== -1")

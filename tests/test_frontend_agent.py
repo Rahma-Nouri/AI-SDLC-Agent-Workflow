@@ -485,4 +485,6 @@ def test_command_line_flag_runs_the_frontend_patch(tmp_path, monkeypatch):
 
     workflow_main.main(["--frontend-patch", "T7"])
 
-    assert calls == [{"project_root": tmp_path, "orchestrator": "orchestrator", "task_id": "T7", "github": "github"}]
+    assert calls == [
+        {"project_root": tmp_path, "orchestrator": "orchestrator", "task_id": "T7", "github": "github", "feedback": None}
+    ]

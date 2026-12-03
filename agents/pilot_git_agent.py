@@ -12,6 +12,8 @@ It never pushes and never merges: that happens only after the human's H3
 decision. "Reject" stays safe because everything lives on the agent's branch.
 """
 
+import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -203,11 +205,31 @@ class PilotGitAgent:
         return f"Go back with: {switch_back}"
 
     def next_branch_name(self, task_id, role="backend"):
-        """agent/<task>-attempt-<n>, where n counts earlier attempts of this role."""
+        """agent/<task>-attempt-<n>: one more than the highest earlier attempt of this role.
+
+        Live branches alone are not enough: after an H3 approve (merge) or
+        reject, the branch is deleted, and its name would be used again
+        (T2 was merged from agent/T2-attempt-1, so the next is attempt-2).
+        Every H3 decision record names its branch and stays in
+        outputs/approvals/ on pilot/main, so those branches are counted too.
+        """
         base = f"{BRANCH_PREFIX}{task_id}{AGENT_ROLES[role]['branch_part']}-attempt-"
-        existing = self._git("branch", "--list", f"{base}*").stdout
-        attempts = [line for line in existing.splitlines() if line.strip()]
-        return f"{base}{len(attempts) + 1}"
+        live = self._git("branch", "--list", "--format=%(refname:short)", f"{base}*").stdout.split()
+        names = live + self._branches_in_h3_records(task_id)
+        numbers = [int(match.group(1)) for name in names if (match := re.fullmatch(re.escape(base) + r"(\d+)", name))]
+        return f"{base}{max(numbers, default=0) + 1}"
+
+    def _branches_in_h3_records(self, task_id):
+        """The branch names in this task's H3 records (approve, reject, revise)."""
+        branches = []
+        for path in (self.pilot_root / RECORDS_PREFIX / "approvals").glob(f"{task_id}_H3_*.json"):
+            try:
+                branch = json.loads(path.read_text(encoding="utf-8")).get("branch")
+            except (OSError, ValueError, AttributeError):
+                continue  # an unreadable record cannot name a branch
+            if isinstance(branch, str):
+                branches.append(branch)
+        return branches
 
     # --- the main step -----------------------------------------------------
 

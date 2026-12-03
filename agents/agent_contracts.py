@@ -116,6 +116,9 @@ class BackendDeveloperResult(ContractModel):
     unresolved_issues: list[str] = Field(default_factory=list)
     # The Gemini request behind this result. None = no Gemini request (a test fake).
     llm_usage: LlmUsage | None = None
+    # --feedback text the human gave before the first request (None = no feedback),
+    # so the evaluation can see that this run had feedback up front.
+    human_feedback_initial: str | None = None
 
 
 class FrontendDeveloperModelResponse(BackendDeveloperModelResponse):

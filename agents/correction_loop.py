@@ -234,9 +234,13 @@ def run_correction_loop(
             architecture=architecture,
             project_context=build_project_context(pilot_root),
         )
-        work_package["instructions"] = fix_instructions(
-            work_package["instructions"], branch, runs[-1], tests_run, frozen
-        )
+        instructions = work_package["instructions"]
+        # The human's --feedback (saved in the first report) still applies to the fix;
+        # the CORRECTION REQUEST with its frozen-tests rule follows it unchanged.
+        feedback = getattr(first_result, "human_feedback_initial", None)
+        if feedback:
+            instructions = initial_feedback_instructions(instructions, feedback)
+        work_package["instructions"] = fix_instructions(instructions, branch, runs[-1], tests_run, frozen)
 
         try:
             fix = backend_agent.create_patch(work_package)
@@ -274,6 +278,20 @@ def run_correction_loop(
         runs.append(next_run)
 
     return report(runs, fixes, "passed" if runs[-1].passed else "failed")
+
+
+def initial_feedback_instructions(base_instructions, feedback):
+    """--feedback: the human's instruction for the FIRST request.
+
+    Added to the instructions the same way as the H3 revise feedback, and
+    labelled as the human's, so the agent can tell it from the Orchestrator's text.
+    """
+    return (
+        f"{base_instructions}\n\n"
+        "INSTRUCTION FROM THE HUMAN (given before this attempt)\n"
+        f"The human gave this feedback for this task:\n{feedback}\n\n"
+        "Follow it together with the task and the architecture."
+    )
 
 
 def revision_instructions(

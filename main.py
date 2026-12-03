@@ -17,7 +17,7 @@ from agents.agent_contracts import (
     usage_record,
 )
 from agents.backend_developer import BackendDeveloperAgent
-from agents.correction_loop import BACKEND_TESTS, frontend_tests, run_correction_loop
+from agents.correction_loop import BACKEND_TESTS, frontend_tests, initial_feedback_instructions, run_correction_loop
 from agents.documentation_agent import (
     DOC_TASKS,
     DOCS_FOLDER,
@@ -679,8 +679,12 @@ def create_backend_patch(
     output_dir,
     agent=None,
     task_id="T1",
+    feedback=None,
 ):
-    """Generate and save a backend patch for one approved task, without applying it."""
+    """Generate and save a backend patch for one approved task, without applying it.
+
+    feedback: the human's --feedback text for this first request (None: none).
+    """
 
     if not orchestrator.workflow_state["backlog_approved"]:
         raise RuntimeError(
@@ -709,6 +713,8 @@ def create_backend_patch(
         architecture=architecture,
         project_context=project_context,
     )
+    if feedback:
+        work_package["instructions"] = initial_feedback_instructions(work_package["instructions"], feedback)
 
     coding_agent = agent or BackendDeveloperAgent()
     result = coding_agent.create_patch(work_package)
@@ -718,7 +724,17 @@ def create_backend_patch(
             "The Backend Developer Agent must return a BackendDeveloperResult."
         )
 
+    if feedback:
+        result = result.model_copy(update={"human_feedback_initial": feedback})
+
     return save_patch_proposal(result, output_dir)
+
+
+def show_initial_feedback(feedback):
+    """Print the --feedback text exactly as it is sent to the agent."""
+    if feedback:
+        print("\nYour feedback for the agent (sent with this request, labelled as yours):")
+        print(feedback)
 
 
 def save_patch_proposal(result, output_dir, label="", role="backend"):
@@ -950,6 +966,7 @@ def request_fresh_approvals(project_root, orchestrator, next_step, require_h2=Tr
 
 def run_resume_patch(
     project_root, orchestrator, agent=None, git_agent=None, task_id="T1", environment=None, ask=None, github=None,
+    feedback=None,
 ):
     """Load saved context, request fresh approvals, and offer a backend patch.
 
@@ -959,6 +976,7 @@ def run_resume_patch(
     ask: how to ask the human (input by default; looked up at call time, so
     tests that replace input still work).
     github: GitHub client for the pilot board (None: the board is not updated).
+    feedback: the human's --feedback text, added to the agent's instructions.
     """
 
     project_root = Path(project_root)
@@ -990,6 +1008,9 @@ def run_resume_patch(
         return None
 
     print(f"\nRefreshed approved-context snapshot: {snapshot_path}")
+
+    # Shown before the "yes", so the human sees exactly what is sent.
+    show_initial_feedback(feedback)
 
     confirmation = ask(
         f"\nGenerate a proposed {task_id} backend patch from this approved context? "
@@ -1027,6 +1048,7 @@ def run_resume_patch(
             output_dir=project_root / "outputs" / "proposed_changes",
             agent=agent,
             task_id=task_id,
+            feedback=feedback,
         )
     except Exception as error:
         print(f"\nPatch generation failed: {error}")
@@ -1112,6 +1134,7 @@ def is_docs_approval(record_path):
 
 def run_backend_patch(
     project_root, orchestrator, task_id, agent=None, git_agent=None, environment=None, ask=input, github=None,
+    feedback=None,
 ):
     """--backend-patch TASK: check the task, then run the --resume-patch chain for it.
 
@@ -1163,7 +1186,7 @@ def run_backend_patch(
 
     return run_resume_patch(
         project_root, orchestrator, agent=agent, git_agent=git_agent,
-        task_id=task_id, environment=environment, ask=ask, github=github,
+        task_id=task_id, environment=environment, ask=ask, github=github, feedback=feedback,
     )
 
 
@@ -1623,11 +1646,13 @@ def build_frontend_project_context(project_root, ui_stack):
 
 def run_frontend_patch(
     project_root, orchestrator, task_id, agent=None, git_agent=None, environment=None, run_command=None, github=None,
+    feedback=None,
 ):
     """One UI task: checks -> agent patch -> agent commit -> npm environment ->
     Vitest -> (one fix) -> Vitest -> loop report committed; then it waits for H3.
 
     environment and run_command replace the real npm and Vitest in the tests.
+    feedback: the human's --feedback text, added to the agent's instructions.
     """
 
     project_root = Path(project_root)
@@ -1681,10 +1706,15 @@ def run_frontend_patch(
             architecture=ui_architecture,
             project_context=build_frontend_project_context(project_root, ui_stack),
         )
+        if feedback:
+            show_initial_feedback(feedback)
+            work_package["instructions"] = initial_feedback_instructions(work_package["instructions"], feedback)
         agent = agent or FrontendDeveloperAgent()
         result = agent.create_patch(work_package)
         if not isinstance(result, FrontendDeveloperResult):
             raise TypeError("The Frontend Developer Agent must return a FrontendDeveloperResult.")
+        if feedback:
+            result = result.model_copy(update={"human_feedback_initial": feedback})
         patch_path, report_path = save_patch_proposal(
             result, project_root / "outputs" / "proposed_changes", role="frontend"
         )
@@ -1987,6 +2017,11 @@ def main(argv=None):
         help="Let the Frontend Agent propose and commit a UI patch for this task, for example T7.",
     )
     parser.add_argument(
+        "--feedback",
+        metavar="TEXT",
+        help="With --backend-patch or --frontend-patch: your instruction for the agent's first request.",
+    )
+    parser.add_argument(
         "--docs-patch",
         metavar="TASK",
         help="Let the Documentation Agent write and commit the document for this task, for example T1.",
@@ -2007,6 +2042,10 @@ def main(argv=None):
         help="Set the pilot board Status (Todo / In Progress / Done) from the issues and H3 records (no Gemini).",
     )
     args = parser.parse_args(argv)
+    # Only the two code agents take it; with any other command it would be ignored silently.
+    if args.feedback is not None and not (args.backend_patch or args.frontend_patch):
+        parser.error("--feedback works only with --backend-patch or --frontend-patch.")
+    feedback = (args.feedback or "").strip() or None
 
     workflow_root = Path(__file__).resolve().parent
 
@@ -2064,6 +2103,7 @@ def main(argv=None):
             orchestrator=orchestrator,
             task_id=args.backend_patch,
             github=optional_github_client(),
+            feedback=feedback,
         )
         return
 
@@ -2073,6 +2113,7 @@ def main(argv=None):
             orchestrator=orchestrator,
             task_id=args.frontend_patch,
             github=optional_github_client(),
+            feedback=feedback,
         )
         return
 
