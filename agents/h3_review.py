@@ -127,6 +127,31 @@ def show_regression(report):
         print("  " + failed[-1].output_tail[-1200:].replace("\n", "\n  "))
 
 
+def revision_history(git_agent, pilot_root, task_id):
+    """I15: the H3 revise records this branch added, oldest first (each keeps its own feedback)."""
+    history = []
+    try:
+        paths = git_agent.files_added_on_branch("outputs/approvals/")
+    except PilotGitError:
+        return history
+    for path in sorted(paths, key=lambda item: PurePosixPath(item).name):
+        if not PurePosixPath(path).name.startswith(f"{task_id}_H3_revise_"):
+            continue
+        try:
+            data = json.loads((Path(pilot_root) / path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}  # an unreadable record is still listed by name
+        if not isinstance(data, dict):
+            data = {}
+        history.append({
+            "record": PurePosixPath(path).name,
+            "decided_at": data.get("decided_at"),
+            "feedback": data.get("notes"),
+            "tests_may_change": data.get("tests_may_change"),
+        })
+    return history
+
+
 def write_decision_record(pilot_root, task_id, payload, gate="H3"):
     folder = Path(pilot_root) / "outputs" / "approvals"
     folder.mkdir(parents=True, exist_ok=True)
@@ -310,7 +335,7 @@ def run_document_revision(*, orchestrator, task, architecture, pilot_root, branc
     declared = [item.path for item in revision.changed_files]
     try:
         commit = git_agent.commit_fix_on_current_branch(
-            task_id, patch_path, declared, "H3 revision: " + revision.summary.split(". ")[0][:50],
+            task_id, patch_path, declared, revision.summary, kind="H3 revision",
             record_paths=[patch_path, report_path], frozen_prefixes=(),
             reason="Proposed by the Documentation Agent after the human's H3 feedback. "
                    "Not approved yet: waiting for the H3 decision.",
@@ -413,6 +438,8 @@ def run_h3_review(
             ) == "yes"
         record["issue"] = issue_number
         record["issue_closed"] = close_issue
+        # I15: every revision of this branch, so the approval shows what was revised before.
+        record["revisions"] = revision_history(git_agent, pilot_root, task_id)
 
         orchestrator.record_approval("H3", "approve", record["reason"])
         record_path = write_decision_record(pilot_root, task_id, record)
@@ -429,13 +456,17 @@ def run_h3_review(
         except Exception as error:
             pushed = False
             print(f"Push failed (the merge is kept locally): {error}")
-        comment_on_pilot_issue(
-            github, task_id,
+        approval_comment = (
             f"H3 approved by the human reviewer. The Pilot Git Agent merged `{branch}` into "
-            f"`pilot/main` (merge commit `{merge_commit}`). Latest tests: {record['latest_tests']}.",
+            f"`pilot/main` (merge commit `{merge_commit}`). Latest tests: {record['latest_tests']}."
         )
-        if not is_document:
-            finish_issue_after_approval(github, task_id, issue_number, close_issue)
+        if close_issue:
+            # I15: one comment only; the closing comment carries the approval text.
+            finish_issue_after_approval(github, task_id, issue_number, True, approval_comment)
+        else:
+            comment_on_pilot_issue(github, task_id, approval_comment)
+            if not is_document:
+                finish_issue_after_approval(github, task_id, issue_number, close_issue)
         return {"decision": "approve", "branch": branch, "merge_commit": merge_commit, "pushed": pushed}
 
     if decision == "reject":

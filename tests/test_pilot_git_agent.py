@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from agents.pilot_git_agent import AGENT_EMAIL, AGENT_NAME, PilotGitAgent, PilotGitError
+from agents.pilot_git_agent import AGENT_EMAIL, AGENT_NAME, PilotGitAgent, PilotGitError, short_subject
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
@@ -226,3 +226,17 @@ def test_hand_made_code_changes_still_block_a_run(tmp_path):
         PilotGitAgent(repo).apply_patch_on_new_branch(
             "T1", patch_path, ["pilot/app/backend/db.py"], "x", records
         )
+
+
+# I15: commit titles are cut at a word and end with "..." (real titles were "...parsing spi").
+@pytest.mark.parametrize("summary, limit, title", [
+    ("Address revision feedback for document parsing spike and framework integration. More text.", 60,
+     "Address revision feedback for document parsing spike and..."),
+    ("Implement document parsing pipeline and layout extraction framework support", 60,
+     "Implement document parsing pipeline and layout extraction..."),  # cut exactly after a word
+    ("Add the text extraction. More details follow", 60, "Add the text extraction"),
+    ("Averyveryverylongwordwithoutanyspaceatallthatkeepsgoingandgoing", 20, "Averyveryverylong..."),  # one long word: hard cut
+])
+def test_short_subject_cuts_at_a_word(summary, limit, title):
+    assert short_subject(summary, limit) == title
+    assert len(short_subject(summary, limit)) <= limit

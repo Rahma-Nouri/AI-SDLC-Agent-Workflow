@@ -6,7 +6,7 @@ import shutil
 import pytest
 
 import main as workflow_main
-from agents.pilot_board import approved_task_ids
+from agents.pilot_board import CLOSE_COMMENT, approved_task_ids
 from agents.pilot_git_agent import PilotGitAgent
 from test_h2_revise_agent import REVISED, make_architect, make_h2_setup
 from test_h2_revise_agent import review as h2_review
@@ -29,13 +29,15 @@ def pilot_issue(number, task_id, state="open", label="world: pilot"):
 class FakeBoardGitHub:
     """Stands in for GitHub: issues, comments, and the board Status of each issue."""
 
-    def __init__(self, issues=None, statuses=None, board_fails=False):
+    def __init__(self, issues=None, statuses=None, board_fails=False, close_fails=False):
         self.issues = issues if issues is not None else [pilot_issue(47, "T1")]
         self.statuses = dict(statuses or {})
         self.board_fails = board_fails
+        self.close_fails = close_fails
         self.status_calls = []
         self.comments = []
         self.closed = []
+        self.close_comments = []  # like GitHub, close_issue also posts a comment
 
     def list_all_issues(self):
         return self.issues
@@ -44,6 +46,9 @@ class FakeBoardGitHub:
         self.comments.append((number, comment))
 
     def close_issue(self, number, comment, state_reason="not_planned"):
+        if self.close_fails:
+            raise RuntimeError("403 Forbidden")
+        self.close_comments.append((number, comment))
         self.closed.append((number, state_reason))
         next(issue for issue in self.issues if issue["number"] == number)["state"] = "closed"
 
@@ -148,6 +153,11 @@ def test_approve_and_yes_closes_the_issue_and_moves_the_card_to_done(tmp_path):
     assert github.status_calls == [(47, "Done")]
     record = committed_approve_record(repo)
     assert record["issue"] == 47 and record["issue_closed"] is True
+    # I15: ONE comment on the issue: the closing comment carries the approval text.
+    assert github.comments == []
+    ((number, comment),) = github.close_comments
+    assert number == 47 and comment.startswith("H3 approved by the human reviewer.")
+    assert comment.endswith(CLOSE_COMMENT)
 
 
 def test_approve_and_no_keeps_the_issue_open_and_in_progress(tmp_path):
@@ -159,6 +169,19 @@ def test_approve_and_no_keeps_the_issue_open_and_in_progress(tmp_path):
     assert github.closed == [] and github.issues[0]["state"] == "open"
     assert github.status_calls == [(47, "In Progress")]
     assert committed_approve_record(repo)["issue_closed"] is False
+    assert [number for number, _ in github.comments] == [47]  # the approval comment only
+
+
+def test_a_failed_close_still_reports_the_approval_on_the_issue(tmp_path, capsys):
+    repo, _ = make_review_setup(tmp_path, FIXED, tests_passed=True)
+    github = FakeBoardGitHub(close_fails=True)
+
+    outcome, _ = review(repo, ["approve", "All criteria met", "yes"], github=github)
+
+    assert outcome["decision"] == "approve" and github.closed == []
+    assert "WARNING: could not close issue #47: 403 Forbidden" in capsys.readouterr().out
+    ((number, comment),) = github.comments
+    assert number == 47 and comment.startswith("H3 approved by the human reviewer.")
 
 
 def test_a_board_error_only_warns_and_the_merge_stays(tmp_path, capsys):

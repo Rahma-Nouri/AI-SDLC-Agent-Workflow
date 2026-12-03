@@ -356,7 +356,7 @@ def run_correction_loop(
 
         try:
             commit = git_agent.commit_fix_on_current_branch(
-                task_id, patch_path, declared, fix.summary.split(". ")[0][:60],
+                task_id, patch_path, declared, fix.summary,
                 record_paths=[patch_path, report_path], frozen_prefixes=(), frozen_check=is_frozen,
             )
         except FrozenFilesError as error:
@@ -492,7 +492,7 @@ def run_revision(
     declared = [item.path for item in revision.changed_files]
     try:
         commit = git_agent.commit_fix_on_current_branch(
-            task_id, patch_path, declared, "H3 revision: " + revision.summary.split(". ")[0][:50],
+            task_id, patch_path, declared, revision.summary, kind="H3 revision",
             record_paths=[patch_path, report_path],
             frozen_prefixes=(),
             frozen_check=is_frozen,

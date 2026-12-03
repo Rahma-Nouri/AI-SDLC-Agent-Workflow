@@ -108,15 +108,25 @@ def set_task_status(github, task_id, status, number=None):
     return True
 
 
-def finish_issue_after_approval(github, task_id, number, close):
-    """After an H3 approve and merge: close the issue (Done) or keep it open (In Progress)."""
+def finish_issue_after_approval(github, task_id, number, close, approval_comment=None):
+    """After an H3 approve and merge: close the issue (Done) or keep it open (In Progress).
+
+    approval_comment: the H3 approval text. I15: when the issue is closed, it goes
+    into the one closing comment (before: an approval comment AND a closing comment).
+    """
     if github is None or number is None:
         return
     if close:
+        comment = f"{approval_comment}\n\n{CLOSE_COMMENT}" if approval_comment else CLOSE_COMMENT
         try:
-            github.close_issue(number, comment=CLOSE_COMMENT, state_reason="completed")
+            github.close_issue(number, comment=comment, state_reason="completed")
         except Exception as error:
             print(f"WARNING: could not close issue #{number}: {error}")
+            if approval_comment:  # the approval is still reported on the issue
+                try:
+                    github.comment_on_issue(number, approval_comment)
+                except Exception as comment_error:
+                    print(f"Could not comment on the pilot issue: {comment_error}")
         set_task_status(github, task_id, DONE, number)
     else:
         set_task_status(github, task_id, IN_PROGRESS, number)

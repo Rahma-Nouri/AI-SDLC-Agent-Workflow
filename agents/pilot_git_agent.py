@@ -94,6 +94,20 @@ def branch_task_id(branch):
     return _branch_work_name(branch).removesuffix(AGENT_ROLES[branch_role(branch)]["branch_part"])
 
 
+def short_subject(summary, limit=72):
+    """First sentence of the agent's summary, short enough for a commit title.
+
+    I15: a long sentence is cut at a word boundary and ends with "...".
+    """
+    first = summary.strip().split(". ")[0].rstrip(".")
+    if len(first) <= limit:
+        return first
+    cut = first[: limit - 3]
+    if first[limit - 3] != " " and " " in cut:  # the cut is inside a word: drop that word
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-") + "..."
+
+
 def commit_identity(branch):
     """Git options that make the branch's own agent the commit author."""
     role = AGENT_ROLES[branch_role(branch)]
@@ -318,13 +332,15 @@ class PilotGitAgent:
 
     def commit_fix_on_current_branch(
         self, task_id, patch_path, changed_files, summary, record_paths=(), frozen_prefixes=("tests/",),
-        frozen_check=None, reason=None,
+        frozen_check=None, reason=None, kind="Fix",
     ):
         """Apply a fix on the CURRENT agent branch and commit it.
 
-        reason: the second line of the commit message. The default describes a
-        fix after failing tests; a document revision has no tests, so it passes
-        its own reason.
+        summary: the agent's summary; the title uses its first sentence (short_subject).
+        kind: "Fix" (correction loop) or "H3 revision" (I15: the title is
+        "[T2] H3 revision: ...", not "[T2] Fix: H3 revision: ...").
+        reason: the second line of the commit message. The default describes
+        the kind; a document revision passes its own reason.
 
         Files under frozen_prefixes (the tests) may not change during a fix:
         an AI asked to "make the tests pass" could otherwise weaken the tests.
@@ -334,6 +350,7 @@ class PilotGitAgent:
         patch_path = Path(patch_path).resolve()
         records = [self._relative(path) for path in record_paths]
         declared = sorted(set(changed_files))
+        is_revision = kind != "Fix"
 
         # frozen_check(path) -> True also freezes a file, for tests found by
         # name rather than by folder (frontend tests such as App.test.tsx).
@@ -368,10 +385,11 @@ class PilotGitAgent:
                 raise PilotGitError(f"The fix changed {touched}, but the agent declared {declared}.")
 
             title = AGENT_ROLES[branch_role(branch)]["title"]
+            why = "after the human's H3 feedback" if is_revision else "after failing tests (correction loop)"
             self._git("add", "--", *declared)
             self._git(
-                *commit_identity(branch), "commit", "-m", f"[{task_id}] Fix: {summary}",
-                "-m", reason or f"Proposed by the {title} after failing tests (correction loop). Not approved yet: waiting for the H3 decision.",
+                *commit_identity(branch), "commit", "-m", f"[{task_id}] {kind}: {short_subject(summary, 60)}",
+                "-m", reason or f"Proposed by the {title} {why}. Not approved yet: waiting for the H3 decision.",
             )
             code_commit = self._git("rev-parse", "--short", "HEAD").stdout.strip()
             state["committed"] = True
@@ -381,7 +399,9 @@ class PilotGitAgent:
                 self._git("apply", "-R", str(patch_path), check=False)
             raise
 
-        records_commit = self.commit_records(task_id, record_paths, "Record the fix proposal and report")
+        records_commit = self.commit_records(
+            task_id, record_paths, f"Record the {'revision' if is_revision else 'fix'} proposal and report"
+        )
 
         return AgentCommitResult(
             task_id=task_id,

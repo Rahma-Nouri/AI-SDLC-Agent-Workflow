@@ -177,7 +177,7 @@ def test_h2_ctrl_c_while_committing_the_revision_undoes_it(tmp_path, monkeypatch
 def test_h3_ctrl_c_during_a_fix_leaves_no_half_applied_change(tmp_path, monkeypatch):
     repo, _ = make_review_setup(tmp_path, BUGGY, tests_passed=False)
     backend = FakeBackendAgent(result(diff(CODE, BUGGY, FIXED), [CODE]))
-    interrupt_git_commit(monkeypatch, "[T1] Fix:")
+    interrupt_git_commit(monkeypatch, "[T1] H3 revision:")  # I15: the revision commit title
 
     with pytest.raises(KeyboardInterrupt):
         h3_review(repo, ["revise", "add must return a sum", "no"], backend=backend, github=FakeGitHub())

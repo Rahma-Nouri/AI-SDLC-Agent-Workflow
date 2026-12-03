@@ -39,7 +39,7 @@ from agents.issue_sync_agent import IssueSyncAgent, describe_plan, plan_sync
 from agents.orchestrator import OrchestratorAgent
 from agents.pilot_board import IN_PROGRESS, approved_task_ids, is_docs_approval_text, plan_board_sync, set_task_status
 from agents.pilot_environment import PilotEnvironment
-from agents.pilot_git_agent import PilotGitAgent, PilotGitError, branch_role, branch_task_id
+from agents.pilot_git_agent import PilotGitAgent, PilotGitError, branch_role, branch_task_id, short_subject
 from agents.regression import TestGroup, TestSuites
 from agents.run_log import RunLog, command_name, run_log_folder
 from agents.software_architect import SoftwareArchitectAgent
@@ -1402,12 +1402,6 @@ def run_retest_agent_branch(project_root, orchestrator, git_agent=None, environm
     loop_report.trigger = "retest"
     record_loop_report(project_root, task_id, loop_report, git_agent, "retest")
     return loop_report
-
-
-def short_subject(summary, limit=72):
-    """First sentence of the agent's summary, short enough for a commit title."""
-    first = summary.strip().split(". ")[0].rstrip(".")
-    return first if len(first) <= limit else first[: limit - 3].rstrip() + "..."
 
 
 def apply_patch_with_pilot_git_agent(

@@ -132,8 +132,13 @@ def test_revise_on_t2_uses_t2_everywhere_and_runs_only_t2_tests(tmp_path, approv
     # The revision commit lands on the T2 branch, by the Backend Agent, named T2.
     assert git(repo, "branch", "--show-current") == BRANCH
     log = git(repo, "log", f"{head_before}..HEAD", "--format=%an | %s").splitlines()
-    assert "AI-SDLC Backend Agent | [T2] Fix: H3 revision: Add the text extraction" in log
+    # I15: "H3 revision", not "Fix: H3 revision"; the records commit says "revision" too.
+    assert "AI-SDLC Backend Agent | [T2] H3 revision: Add the text extraction" in log
+    assert "AI-SDLC Backend Agent | [T2] Record the revision proposal and report" in log
+    assert not any("Fix:" in line for line in log)
     assert all(line.startswith("AI-SDLC Backend Agent | [T2] ") for line in log)
+    body = git(repo, "log", "-1", "--format=%b", f"{head_before}..HEAD", "--grep", "H3 revision:")
+    assert "after the human's H3 feedback" in body and "failing tests" not in body
     assert (repo / CODE).read_text(encoding="utf-8") == FIXED
 
     # Every record is named after T2 and committed on the branch.
@@ -202,3 +207,7 @@ def test_a_second_h3_shows_the_revision_result_and_comments_on_the_t2_issue(tmp_
     assert [number for number, _ in github.comments] == [T2_ISSUE]
     record = json.loads(next((repo / "outputs" / "approvals").glob("T2_H3_approve_*.json")).read_text(encoding="utf-8"))
     assert record["task_id"] == "T2" and record["latest_tests"] == "passed" and record["issue"] == T2_ISSUE
+    # I15: the approve record lists the revisions it approves, with their feedback.
+    ((revision,),) = [record["revisions"]]
+    assert revision["record"].startswith("T2_H3_revise_") and revision["feedback"] == "Refuse empty documents"
+    assert revision["tests_may_change"] is False and revision["decided_at"]
