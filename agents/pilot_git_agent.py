@@ -412,6 +412,27 @@ class PilotGitAgent:
         output = self._git("diff-tree", "--no-commit-id", "--name-only", "-r", commit).stdout
         return sorted(line.strip() for line in output.splitlines() if line.strip())
 
+    def tracked_files(self, prefix="."):
+        """I17: files under prefix that are committed in the checked-out branch."""
+        output = self._git("ls-files", "--", prefix).stdout
+        return sorted(line.strip() for line in output.splitlines() if line.strip())
+
+    def files_new_on_branch(self, prefix="."):
+        """I17: files under prefix that the agent branch added (they are not on the base)."""
+        output = self._git("diff", "--name-only", "--diff-filter=A", f"{BASE_BRANCH}...HEAD", "--", prefix).stdout
+        return sorted(line.strip() for line in output.splitlines() if line.strip())
+
+    def adding_task_on_base(self, path):
+        """I17: the task ("T1") of the newest pilot/main commit that added path, or None.
+
+        Every agent commit starts with "[Tn]", and pilot/main only gets merges
+        after an H3 approval, so this names the approved task that owns the file.
+        """
+        output = self._git("log", "--diff-filter=A", "--format=%s", BASE_BRANCH, "--", path, check=False).stdout
+        newest = output.splitlines()[0].strip() if output.strip() else ""
+        match = re.match(r"\[(T\d+)\]", newest)
+        return match.group(1) if match else None
+
     def files_added_on_branch(self, prefix="tests/"):
         """Files under prefix that the agent branch added or changed vs. the base."""
         output = self._git("diff", "--name-only", f"{BASE_BRANCH}...HEAD", "--", prefix).stdout

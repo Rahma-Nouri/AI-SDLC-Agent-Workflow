@@ -40,6 +40,7 @@ from agents.orchestrator import OrchestratorAgent
 from agents.pilot_board import IN_PROGRESS, approved_task_ids, is_docs_approval_text, plan_board_sync, set_task_status
 from agents.pilot_environment import PilotEnvironment
 from agents.pilot_git_agent import PilotGitAgent, PilotGitError, branch_role, branch_task_id
+from agents.regression import TestGroup, TestSuites
 from agents.run_log import RunLog, command_name, run_log_folder
 from agents.software_architect import SoftwareArchitectAgent
 from agents.testing_workflow import run_frontend_task_tests, run_task_tests
@@ -1086,6 +1087,7 @@ def run_resume_patch(
             backend_agent=agent,
             git_agent=git_agent,
             environment=environment,
+            suites=test_suites(project_root, snapshot, backend_environment=environment),
         )
 
     print("No GitHub synchronization was performed.")
@@ -1224,9 +1226,38 @@ def frontend_loop_options(project_root, ui_stack, environment=None, run_command=
     }
 
 
+def no_install_check(environment, default):
+    """I17: the regression check of an environment; never installs. Fakes without it use the default."""
+    return getattr(environment, "ready_without_install", None) or default.ready_without_install
+
+
+def test_suites(project_root, snapshot, backend_environment=None, frontend_environment=None, run_command=None):
+    """I17: the pilot's test groups for regression runs and test ownership.
+
+    Backend pytest always; frontend Vitest only when the snapshot has an approved Vitest UI stack.
+    """
+    project_root = Path(project_root)
+    groups = [TestGroup(
+        "pytest", BACKEND_TESTS, run_task_tests,
+        no_install_check(backend_environment, PilotEnvironment(project_root)),
+    )]
+    try:
+        ui_stack = UiStackProposal.model_validate((snapshot or {}).get("ui_stack"))
+    except ValidationError:
+        ui_stack = None
+    if ui_stack is not None and "vitest" in ui_stack.test_runner.lower():
+        folder = ui_stack.frontend_folder
+        groups.append(TestGroup(
+            "Vitest", frontend_tests(folder),
+            partial(run_frontend_task_tests, frontend_folder=folder, runner=run_command),
+            no_install_check(frontend_environment, FrontendEnvironment(project_root, folder, runner=run_command)),
+        ))
+    return TestSuites(groups)
+
+
 def run_and_record_correction_loop(
     orchestrator, task, architecture, project_root, report_path, agent_commit, backend_agent, git_agent,
-    environment=None, role="backend", loop_options=None,
+    environment=None, role="backend", loop_options=None, suites=None,
 ):
     """Run the correction loop on the agent branch and commit its report there.
 
@@ -1257,6 +1288,7 @@ def run_and_record_correction_loop(
         save_proposal=lambda result, label: save_patch_proposal(
             result, project_root / "outputs" / "proposed_changes", label, role=role
         ),
+        suites=suites,
         **options,
     )
 
@@ -1282,6 +1314,11 @@ def record_loop_report(project_root, task_id, loop_report, git_agent, kind):
     print(f"Tests run:       {', '.join(loop_report.tests_run) or 'none'}")
     for run in loop_report.runs:
         print(f"Run {run.attempt}: exit code {run.exit_code}, passed {run.passed}")
+    if loop_report.regression_result is not None:
+        owned = [f"{path} ({loop_report.regression_owners.get(path, '?')})" for path in loop_report.regression_tests]
+        print(f"Regression tests: {', '.join(owned) or 'none'} -> {loop_report.regression_result}")
+        for note in loop_report.regression_not_run:
+            print(f"WARNING (regression) {note}")
     for fix in loop_report.fix_attempts:
         print(f"Fix {fix.attempt}: {fix.outcome} - {fix.detail}")
     print(f"Final result: {loop_report.final_result} -> {loop_report.decision}")
@@ -1332,8 +1369,16 @@ def run_retest_agent_branch(project_root, orchestrator, git_agent=None, environm
             print(f"\nCannot re-test this frontend branch: {error}")
             return None
 
+    is_frontend = branch_role(branch) == "frontend"
+    suites = test_suites(
+        project_root, snapshot,
+        backend_environment=None if is_frontend else environment,
+        frontend_environment=environment if is_frontend else None,
+        run_command=run_command,
+    )
     try:
-        tests = options.get("frozen", BACKEND_TESTS).on_branch(git_agent)
+        # I17: the task's own tests of its group, also those merged by an earlier approved attempt.
+        tests = suites.own_tests(suites.ownership(git_agent, task_id), options.get("frozen", BACKEND_TESTS), project_root)
     except PilotGitError as error:
         print(f"\nNothing to re-test: {error}")
         return None
@@ -1351,6 +1396,7 @@ def run_retest_agent_branch(project_root, orchestrator, git_agent=None, environm
         git_agent=git_agent,
         save_proposal=None,
         max_fix_attempts=0,
+        suites=suites,
         **options,
     )
     loop_report.trigger = "retest"
@@ -1789,6 +1835,7 @@ def run_frontend_patch(
             git_agent=git_agent,
             role="frontend",
             loop_options=loop_options,
+            suites=test_suites(project_root, snapshot, frontend_environment=environment, run_command=run_command),
         )
 
     return {"patch_path": patch_path, "report_path": report_path, "agent_commit": agent_commit, "loop_report": loop_report}
@@ -1966,6 +2013,15 @@ def run_h3_review_command(
             return None
         backend_agent_factory = lambda: backend_agent or DocumentationAgent()
         build_project_context = lambda root: build_docs_project_context(root, task_id)
+    else:
+        # I17: a code revision freezes other tasks' tests and runs the regression tests.
+        is_frontend = role == "frontend"
+        revision_options["suites"] = test_suites(
+            project_root, snapshot,
+            backend_environment=None if is_frontend else environment,
+            frontend_environment=environment if is_frontend else None,
+            run_command=run_command,
+        )
 
     if github_client is None:
         try:

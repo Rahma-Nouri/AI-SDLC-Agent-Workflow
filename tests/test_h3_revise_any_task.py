@@ -176,7 +176,9 @@ def test_allowed_test_changes_are_committed_and_run(tmp_path, approve_h2):
     assert [fix.outcome for fix in report.fix_attempts] == ["committed"]
     assert (repo / TEST).read_text(encoding="utf-8") == CHANGED_TEST
     assert report.tests_run == [TEST] and report.final_result == "passed"
-    assert "ALLOWED changes to test files" in client.requests[0]["contents"]
+    # I17: only the task's own test files may change; other test files stay frozen.
+    assert f"ALLOWED changes to this task's OWN test files only: {TEST}" in client.requests[0]["contents"]
+    assert "Test files of other tasks stay FROZEN" in client.requests[0]["contents"]
     assert git(repo, "branch", "--show-current") == BRANCH
 
 

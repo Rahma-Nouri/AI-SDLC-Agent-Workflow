@@ -92,6 +92,15 @@ class PilotEnvironment:
             check=False,
         )
 
+    def ready_without_install(self):
+        """I17: is the approved environment already installed? Never asks, never installs."""
+        packages = self.needed_packages()
+        if self.python.is_file() and self.approved_packages() == packages:
+            return EnvironmentResult(status="ready", python=str(self.python), packages=packages,
+                                     installed_now=False, detail="Packages unchanged since the last approval.")
+        return EnvironmentResult(status="failed", python=None, packages=packages, installed_now=False,
+                                 detail="the pilot's .venv is missing or its packages changed (nothing is installed for regression tests)")
+
     def prepare(self):
         """Make the pilot environment ready, asking the human when needed."""
 

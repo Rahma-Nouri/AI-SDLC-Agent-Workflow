@@ -98,6 +98,12 @@ class CorrectionLoopReport(ContractModel):
     tests_may_change: bool = False  # only ever True by a human decision at H3
     # All Gemini requests of this loop or revision, added up (the first patch has its own report).
     llm_usage: LlmUsage | None = None
+    # I17: all other test files of the checkout, run once after the task tests (evidence only).
+    regression_tests: list[str] = []
+    regression_owners: dict[str, str] = {}  # test file -> owning task ("?" = unknown)
+    regression_runs: list[TestRunSummary] = []
+    regression_not_run: list[str] = []  # warnings: which tests could not run, and why
+    regression_result: Literal["passed", "failed", "not_run", "none"] | None = None  # None: not checked
 
 
 def agent_usage(agent, result=None):
@@ -199,6 +205,13 @@ def committed_fixes(fixes):
     return [fix.code_commit for fix in fixes if fix.code_commit]
 
 
+def regression_fields(suites, ownership, orchestrator, task, pilot_root, architecture, tests_run, tested):
+    """I17: the regression report fields; only when the branch's code was really tested."""
+    if suites is None or not tested:
+        return {}
+    return suites.run_regression(orchestrator, task, pilot_root, architecture, tests_run, ownership)
+
+
 def summarize_run(evidence, attempt):
     check = evidence["testing_result"]["checks"][0]
     return TestRunSummary(
@@ -246,6 +259,7 @@ def run_correction_loop(
     tests_generated=None,
     max_fix_attempts=MAX_FIX_ATTEMPTS,
     frozen=BACKEND_TESTS,
+    suites=None,
 ):
     """Run the tests, allow one fix, run them again, and return the report.
 
@@ -257,6 +271,8 @@ def run_correction_loop(
     tests_generated: the tests to run; by default the agent's own tests_added.
     max_fix_attempts: 0 = only re-run the tests (no Gemini request).
     frozen: which files are tests (backend: tests/; frontend: *.test.* files).
+    suites: I17 TestSuites; runs the regression tests at the end and freezes
+        the test files of every group during a fix. None = task tests only.
     """
 
     task_id = task["task_id"]
@@ -264,9 +280,13 @@ def run_correction_loop(
     tests_run = [path for path in tests_generated if (pilot_root / path).is_file()]
     environment = []
     usages = []  # one entry per Gemini request of a fix attempt
+    ownership = suites.ownership(git_agent, task_id) if suites else None
+    is_frozen = suites.freeze_check(ownership, False) if suites else frozen.is_test
 
     def report(runs, fixes, final_result):
         return CorrectionLoopReport(
+            **regression_fields(suites, ownership, orchestrator, task, pilot_root, architecture,
+                                tests_run, bool(runs) or final_result == "no_tests"),
             task_id=task_id,
             branch=branch,
             tests_generated=tests_generated,
@@ -337,7 +357,7 @@ def run_correction_loop(
         try:
             commit = git_agent.commit_fix_on_current_branch(
                 task_id, patch_path, declared, fix.summary.split(". ")[0][:60],
-                record_paths=[patch_path, report_path], frozen_prefixes=(), frozen_check=frozen.is_test,
+                record_paths=[patch_path, report_path], frozen_prefixes=(), frozen_check=is_frozen,
             )
         except FrozenFilesError as error:
             # Keep the rejected proposal as evidence (a real failure case).
@@ -376,14 +396,21 @@ def initial_feedback_instructions(base_instructions, feedback):
 
 
 def revision_instructions(
-    base_instructions, branch, feedback, last_run, tests_may_change, test_files, frozen=BACKEND_TESTS
+    base_instructions, branch, feedback, last_run, tests_may_change, test_files, frozen=BACKEND_TESTS, ownership=None
 ):
     """The human's H3 feedback, plus the latest test evidence, for the agent."""
-    rule = (
-        "The human ALLOWED changes to test files for this revision."
-        if tests_may_change
-        else f"The tests are FROZEN: do not change {frozen.description}, including: " + ", ".join(test_files) + "."
-    )
+    if tests_may_change and ownership is not None:
+        # I17: only this task's own test files (and new ones) may change.
+        others = ownership.others
+        rule = (
+            "The human ALLOWED changes to this task's OWN test files only: "
+            + (", ".join(ownership.own) or "none yet") + ". You may also add new test files.\n"
+            + ("Test files of other tasks stay FROZEN: " + ownership.describe(sorted(others)) + "." if others else "")
+        )
+    elif tests_may_change:
+        rule = "The human ALLOWED changes to test files for this revision."
+    else:
+        rule = f"The tests are FROZEN: do not change {frozen.description}, including: " + ", ".join(test_files) + "."
     evidence = (
         f"Latest test command: {last_run.command}\nExit code: {last_run.exit_code}\n"
         f"End of the test output:\n{last_run.output_tail}"
@@ -417,15 +444,22 @@ def run_revision(
     prepare_environment,
     run_tests=run_task_tests,
     frozen=BACKEND_TESTS,
+    suites=None,
 ):
-    """One revision after an H3 "revise": the agent changes, commits, and re-tests."""
+    """One revision after an H3 "revise": the agent changes, commits, and re-tests.
+
+    suites: I17 TestSuites (task ownership, regression tests). None = the old rules.
+    """
 
     task_id = task["task_id"]
     tests_run = [path for path in tests_generated if (pilot_root / path).is_file()]
     environment, runs, fixes, usages = [], [], [], []
+    ownership = suites.ownership(git_agent, task_id) if suites else None
 
     def report(final_result):
         return CorrectionLoopReport(
+            **regression_fields(suites, ownership, orchestrator, task, pilot_root, architecture,
+                                tests_run, bool(runs) or final_result == "no_tests"),
             task_id=task_id, branch=branch, tests_generated=tests_generated, tests_run=tests_run,
             environment=environment,
             validation=validate_branch(git_agent, pilot_root, committed_fixes(fixes), frozen),
@@ -439,8 +473,12 @@ def run_revision(
         task, architecture=architecture, project_context=build_project_context(pilot_root)
     )
     work_package["instructions"] = revision_instructions(
-        work_package["instructions"], branch, feedback, last_run, tests_may_change, tests_run, frozen
+        work_package["instructions"], branch, feedback, last_run, tests_may_change, tests_run, frozen, ownership
     )
+    if suites:
+        is_frozen = suites.freeze_check(ownership, tests_may_change)
+    else:
+        is_frozen = None if tests_may_change else frozen.is_test
 
     try:
         revision = backend_agent.create_patch(work_package)
@@ -457,11 +495,15 @@ def run_revision(
             task_id, patch_path, declared, "H3 revision: " + revision.summary.split(". ")[0][:50],
             record_paths=[patch_path, report_path],
             frozen_prefixes=(),
-            frozen_check=None if tests_may_change else frozen.is_test,
+            frozen_check=is_frozen,
         )
     except FrozenFilesError as error:
         git_agent.commit_records(task_id, [patch_path, report_path], "Record a rejected revision proposal")
-        fixes.append(FixAttempt(attempt=1, outcome="rejected_frozen_tests", detail=str(error), patch_path=str(patch_path)))
+        detail = str(error)
+        foreign = [path for path in declared if ownership and path in ownership.others]
+        if tests_may_change and foreign:
+            detail += f" (test files of other tasks: {ownership.describe(foreign)})"
+        fixes.append(FixAttempt(attempt=1, outcome="rejected_frozen_tests", detail=detail, patch_path=str(patch_path)))
         return report("failed")
     except PilotGitError as error:
         git_agent.commit_records(task_id, [patch_path, report_path], "Record a revision proposal that could not be applied")
@@ -472,7 +514,12 @@ def run_revision(
                             patch_path=str(patch_path), code_commit=commit.code_commit))
 
     # The revision may have added or changed tests (if allowed), so look again.
-    tests_run[:] = [path for path in frozen.on_branch(git_agent) if (pilot_root / path).is_file()]
+    if suites:
+        # I17: the task's own tests of its group, also those merged by an earlier approved attempt.
+        ownership = suites.ownership(git_agent, task_id)
+        tests_run[:] = suites.own_tests(ownership, frozen, pilot_root)
+    else:
+        tests_run[:] = [path for path in frozen.on_branch(git_agent) if (pilot_root / path).is_file()]
     if not tests_run:
         return report("no_tests")
 

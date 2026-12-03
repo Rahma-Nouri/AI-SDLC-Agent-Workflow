@@ -42,22 +42,89 @@ from agents.pilot_git_agent import PilotGitError, branch_role
 TIMESTAMP = re.compile(r"_(\d{8}_\d{6}_\d{6})\.json$")
 
 
-def latest_test_report(pilot_root, branch_files=None):
-    """The newest test report (loop, re-test or revision) on the branch.
+def h3_evidence(pilot_root, branch_files=None):
+    """(evidence report, later reports skipped) for H3.
 
     branch_files: the report files the branch itself added. Reports of tasks
     merged earlier stay in the folder, so without this list a branch with no
     tests of its own would show another task's result as its evidence.
+
+    I17: the evidence is the newest report with a real test run. A newer report
+    that ran no test AND committed no code (for example a revision that failed
+    on Gemini 503/429) is skipped and listed. A newer report that committed code
+    without testing it stays the evidence: the code changed untested.
     """
     folder = Path(pilot_root) / "outputs" / "test_results"
-    reports = [path for path in folder.glob("*.json") if TIMESTAMP.search(path.name)] if folder.is_dir() else []
+    paths = [path for path in folder.glob("*.json") if TIMESTAMP.search(path.name)] if folder.is_dir() else []
     if branch_files is not None:
         own_names = {PurePosixPath(path).name for path in branch_files}
-        reports = [path for path in reports if path.name in own_names]
-    if not reports:
+        paths = [path for path in paths if path.name in own_names]
+    paths.sort(key=lambda path: TIMESTAMP.search(path.name).group(1))
+    reports = [CorrectionLoopReport.model_validate_json(path.read_text(encoding="utf-8")) for path in paths]
+    for index in range(len(reports) - 1, -1, -1):
+        report = reports[index]
+        if report.runs or report.regression_runs or any(fix.code_commit for fix in report.fix_attempts):
+            return report, reports[index + 1:]
+    return (reports[-1], []) if reports else (None, [])
+
+
+def latest_test_report(pilot_root, branch_files=None):
+    """The report H3 shows as evidence (see h3_evidence)."""
+    return h3_evidence(pilot_root, branch_files)[0]
+
+
+EXTERNAL = re.compile(r"proposal: (?:external: Gemini )?(429|500|503|504|timeout|connection)\b")
+
+
+def attempt_reason(report):
+    """(reason, external?) of a later attempt that ran no test."""
+    error = report.llm_usage.error if report.llm_usage else None
+    if error:
+        return error, True
+    for fix in report.fix_attempts:
+        match = EXTERNAL.search(fix.detail)
+        if match:
+            return match.group(1), True
+    return (report.fix_attempts[-1].outcome if report.fix_attempts else report.final_result), False
+
+
+def later_attempts_note(later):
+    """'3 later attempts failed before any test: 503, 503, 429 (external)'."""
+    if not later:
         return None
-    newest = max(reports, key=lambda path: TIMESTAMP.search(path.name).group(1))
-    return CorrectionLoopReport.model_validate_json(newest.read_text(encoding="utf-8"))
+    reasons = [attempt_reason(report) for report in later]
+    if all(external for _reason, external in reasons):
+        listed = ", ".join(reason for reason, _ in reasons) + " (external)"
+    else:
+        listed = ", ".join(reason + (" (external)" if external else "") for reason, external in reasons)
+    count = f"{len(later)} later attempt{'s' if len(later) != 1 else ''}"
+    return f"{count} failed before any test: {listed}"
+
+
+def failed_regression_files(report):
+    """The regression files whose run failed, with their owners."""
+    failed = [run.command for run in report.regression_runs if not run.passed]
+    paths = [path for path in report.regression_tests
+             if any(PurePosixPath(path).name in command for command in failed)]
+    return ", ".join(f"{path} ({report.regression_owners.get(path, '?')})" for path in paths or report.regression_tests)
+
+
+def show_regression(report):
+    """I17: the regression tests, separate from the task tests."""
+    if report.regression_result is None:
+        print("  Regression tests: not checked (this report is older than I17, or no test ran).")
+        return
+    print(f"  Regression tests (other committed test files): {report.regression_result}")
+    for path in report.regression_tests:
+        print(f"  - {path} ({report.regression_owners.get(path, '?')})")
+    for run in report.regression_runs:
+        print(f"  Regression run: exit code {run.exit_code}, passed {run.passed}")
+    for note in report.regression_not_run:
+        print(f"  ! {note}")
+    failed = [run for run in report.regression_runs if not run.passed]
+    if failed:
+        print("  End of the failed regression output:")
+        print("  " + failed[-1].output_tail[-1200:].replace("\n", "\n  "))
 
 
 def write_decision_record(pilot_root, task_id, payload, gate="H3"):
@@ -145,7 +212,7 @@ def show_agent_reports(reports):
     )
 
 
-def show_review(task, summary, report, agent_reports=()):
+def show_review(task, summary, report, agent_reports=(), later=()):
     print("\n" + "=" * 70)
     print("H3 - HUMAN REVIEW: IMPLEMENTATION AND TEST EVIDENCE")
     print("=" * 70)
@@ -161,6 +228,10 @@ def show_review(task, summary, report, agent_reports=()):
         print("  No test report found on this branch.")
     else:
         print(f"  {report.trigger}: {report.final_result} -> {report.decision}")
+        note = later_attempts_note(list(later))
+        if note:
+            print(f"  ! {note}")
+        print(f"  Task tests ({task['task_id']}): {', '.join(report.tests_run) or 'none'}")
         for run in report.runs:
             print(f"  Run {run.attempt}: exit code {run.exit_code}, passed {run.passed}")
         if report.validation:
@@ -172,6 +243,7 @@ def show_review(task, summary, report, agent_reports=()):
         if report.runs and not report.runs[-1].passed:
             print("  End of the last test output:")
             print("  " + report.runs[-1].output_tail[-1200:].replace("\n", "\n  "))
+        show_regression(report)
     show_agent_reports(list(agent_reports))
     print("=" * 70)
 
@@ -285,15 +357,20 @@ def run_h3_review(
         documents, findings = document_checks(git_agent, pilot_root)
         show_document_review(task, summary, documents, findings, agent_reports)
     else:
-        report = latest_test_report(pilot_root, git_agent.files_added_on_branch("outputs/test_results/"))
-        show_review(task, summary, report, agent_reports)
+        report, later = h3_evidence(pilot_root, git_agent.files_added_on_branch("outputs/test_results/"))
+        show_review(task, summary, report, agent_reports, later)
 
     decision = ask_choice(ask, "Enter 'approve', 'revise', or 'reject': ", ("approve", "revise", "reject"))
     tests_passed = report is not None and report.final_result == "passed"
+    regression_failed = report is not None and report.regression_result == "failed"
 
     # A document has no tests, so "no test report" is not a reason to ask twice.
-    if decision == "approve" and not tests_passed and not is_document:
-        print("\nThe latest tests did NOT pass.")
+    if decision == "approve" and not is_document and (not tests_passed or regression_failed):
+        if not tests_passed:
+            print("\nThe latest tests did NOT pass.")
+        if regression_failed:
+            # I17: a failing regression test asks twice, like failing task tests.
+            print(f"\nThe regression tests did NOT pass: {failed_regression_files(report)}.")
         confirm = ask_choice(ask, "Type 'approve' again to approve anyway, or 'cancel': ", ("approve", "cancel"))
         if confirm == "cancel":
             print("H3 cancelled. The branch keeps waiting.")
@@ -306,6 +383,7 @@ def run_h3_review(
         "decision": decision,
         "decided_at": datetime.now().isoformat(timespec="seconds"),
         "latest_tests": report.final_result if report else None,
+        "regression_tests": report.regression_result if report else None,  # I17
         "agent_commits": summary["commits"],
     }
     if is_document:

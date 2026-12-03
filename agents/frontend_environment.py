@@ -133,6 +133,17 @@ class FrontendEnvironment:
             return None
         return sorted(line for line in self.approval_file.read_text(encoding="utf-8").splitlines() if line)
 
+    def ready_without_install(self):
+        """I17: are the approved npm packages already installed? Never asks, never installs."""
+        try:
+            packages = self.needed_packages()
+        except ValueError as error:
+            return self._result("failed", [], str(error))
+        if not self.gitignore_problem() and self.approved_packages() == packages:
+            return self._result("ready", packages, "Packages unchanged since the last approval.")
+        return self._result("failed", packages, "frontend environment not ready: node_modules is missing or "
+                                                "package.json changed (nothing is installed for regression tests)")
+
     def prepare(self):
         """Make the frontend packages ready, asking the human when needed."""
 
