@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "saved_at": "2026-12-03T13:22:30+01:00",
+  "saved_at": "2026-12-05T17:47:58+01:00",
   "source": "approved workflow run",
   "note": "A future resume run must request fresh H1 and H2 approvals. These saved approval values are historical only.",
   "human_approvals": {
@@ -248,22 +248,148 @@
     "package_manager": "npm",
     "frontend_folder": "pilot/app/frontend",
     "reasons": {
-      "framework": "React provides an extensive ecosystem of reactive state management and UI components, making it well-suited for building the dynamic exam execution interface and readiness dashboards specified in the architecture.",
-      "language": "TypeScript guarantees static type safety when interacting with structured backend schemas such as question taxonomies, evaluation responses, and diagnostic reports, preventing runtime errors.",
-      "build_tool": "Vite provides lightning-fast cold server start times, optimized Hot Module Replacement during development, and streamlined production builds with zero complex configuration.",
-      "test_runner": "Vitest integrates natively with Vite and executes fast, headless component and unit tests directly from the command line without opening browser windows or needing manual intervention.",
-      "package_manager": "npm is bundled natively with Node.js, eliminating prerequisites and offering a universally supported dependency management environment for CI and automated agents.",
-      "frontend_folder": "Locating the UI under pilot/app/frontend aligns with the modular monolith layout by cleanly separating the SPA presentation layer from the Python backend service code."
+      "framework": "React is explicitly suggested in the approved architecture, provides strong ecosystem support for interactive assessment forms and dashboards, and has extensive tooling for state management during exam sessions.",
+      "language": "TypeScript ensures compile-time type safety across complex exam data structures, API payloads, and state representations while reducing runtime errors.",
+      "build_tool": "Vite offers fast development server startup, optimized hot module replacement, and streamlined production bundling with zero complex configuration.",
+      "test_runner": "Vitest natively integrates with Vite, executes tests headlessly in the command line via jsdom without requiring a browser window, and offers high execution speed suitable for automated CI pipelines.",
+      "package_manager": "npm comes pre-installed with Node.js, avoiding prerequisite tool installations and ensuring straightforward setup for beginner-friendly local development.",
+      "frontend_folder": "pilot/app/frontend aligns with the prescribed directory convention and isolates client-side code from the Python backend service."
     },
     "alternatives_considered": [
-      "Vue.js 3 with Pinia as an alternative frontend framework",
-      "Jest as an alternative test runner instead of Vitest",
-      "Vanilla JavaScript instead of TypeScript for lower initial type-declaration overhead",
-      "pnpm or Yarn as alternative package managers instead of npm"
+      "Vue.js 3 as an alternative frontend framework",
+      "JavaScript without TypeScript typing",
+      "Webpack or Create React App as build tools",
+      "Jest as the unit test runner",
+      "pnpm or Yarn as package managers"
     ],
     "risks": [
-      "Strict TypeScript definitions might require frequent synchronization updates as backend REST schemas evolve across rapid prototype iterations.",
-      "State synchronization issues between browser local storage caching and backend session submission during interactive test taking could cause edge-case data loss if network dropouts occur."
-    ]
-  }
+      "Complex interactive exam state and local answer caching across browser refreshes could lead to synchronization bugs if state handling is not structured cleanly.",
+      "Rapid changes in backend API contracts during rapid prototyping can break frontend components if TypeScript schemas are not kept strictly up to date."
+    ],
+    "packages": [
+      {
+        "name": "react",
+        "section": "dependencies",
+        "architect_version": "^18.3.1"
+      },
+      {
+        "name": "react-dom",
+        "section": "dependencies",
+        "architect_version": "^18.3.1"
+      },
+      {
+        "name": "react-router-dom",
+        "section": "dependencies",
+        "architect_version": "^6.26.2"
+      },
+      {
+        "name": "lucide-react",
+        "section": "dependencies",
+        "architect_version": "^0.441.0"
+      },
+      {
+        "name": "clsx",
+        "section": "dependencies",
+        "architect_version": "^2.1.1"
+      },
+      {
+        "name": "tailwind-merge",
+        "section": "dependencies",
+        "architect_version": "^2.5.2"
+      },
+      {
+        "name": "@types/react",
+        "section": "devDependencies",
+        "architect_version": "^18.3.5"
+      },
+      {
+        "name": "@types/react-dom",
+        "section": "devDependencies",
+        "architect_version": "^18.3.0"
+      },
+      {
+        "name": "@types/node",
+        "section": "devDependencies",
+        "architect_version": "^22.5.4"
+      },
+      {
+        "name": "typescript",
+        "section": "devDependencies",
+        "architect_version": "^5.5.4"
+      },
+      {
+        "name": "vite",
+        "section": "devDependencies",
+        "architect_version": "^5.4.3"
+      },
+      {
+        "name": "@vitejs/plugin-react",
+        "section": "devDependencies",
+        "architect_version": "^4.3.1"
+      },
+      {
+        "name": "tailwindcss",
+        "section": "devDependencies",
+        "architect_version": "^3.4.10"
+      },
+      {
+        "name": "postcss",
+        "section": "devDependencies",
+        "architect_version": "^8.4.45"
+      },
+      {
+        "name": "autoprefixer",
+        "section": "devDependencies",
+        "architect_version": "^10.4.20"
+      },
+      {
+        "name": "vitest",
+        "section": "devDependencies",
+        "architect_version": "^2.0.5"
+      },
+      {
+        "name": "@testing-library/react",
+        "section": "devDependencies",
+        "architect_version": "^16.0.1"
+      },
+      {
+        "name": "@testing-library/jest-dom",
+        "section": "devDependencies",
+        "architect_version": "^6.5.0"
+      },
+      {
+        "name": "@testing-library/user-event",
+        "section": "devDependencies",
+        "architect_version": "^14.5.2"
+      },
+      {
+        "name": "jsdom",
+        "section": "devDependencies",
+        "architect_version": "^25.0.0"
+      }
+    ],
+    "versions": {
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "react-router-dom": "7.18.7",
+      "lucide-react": "1.88.0",
+      "clsx": "2.1.1",
+      "tailwind-merge": "3.7.3",
+      "@types/react": "19.3.3",
+      "@types/react-dom": "19.3.0",
+      "@types/node": "26.6.11",
+      "typescript": "7.0.2",
+      "vite": "8.4.1",
+      "@vitejs/plugin-react": "6.3.1",
+      "tailwindcss": "4.3.5",
+      "postcss": "8.5.34",
+      "autoprefixer": "10.7.1",
+      "vitest": "5.1.2",
+      "@testing-library/react": "16.3.3",
+      "@testing-library/jest-dom": "8.0.0",
+      "@testing-library/user-event": "14.6.14",
+      "jsdom": "31.0.1"
+    }
+  },
+  "ui_stack_architecture_sha256": "102256313e64673bf3ea1eaed35c77dc94336c2e40d4efbcdc49ef97ee4a13be"
 }

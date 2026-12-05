@@ -1,0 +1,196 @@
+{
+  "gate": "H2b",
+  "decision": "revise",
+  "decided_at": "2026-12-05T17:01:19",
+  "proposal": {
+    "framework": "React",
+    "language": "TypeScript",
+    "build_tool": "Vite",
+    "test_runner": "Vitest",
+    "package_manager": "npm",
+    "frontend_folder": "pilot/app/frontend",
+    "reasons": {
+      "framework": "React provides a flexible, modular component architecture with mature state-management patterns ideal for building interactive exam sessions, question forms, and performance analytics dashboards.",
+      "language": "TypeScript delivers robust static typing that aligns frontend data interfaces with backend API schemas for exam blueprints, questions, and diagnostic reports, reducing runtime errors.",
+      "build_tool": "Vite offers extremely fast local development with instant Hot Module Replacement and optimized asset bundling with zero initial configuration.",
+      "test_runner": "Vitest integrates directly with Vite's configuration and provides fast, headless command-line test execution suitable for automated testing pipelines without requiring a browser window.",
+      "package_manager": "npm is bundled natively with Node.js, ensuring zero additional tool installation friction for developers and automated workflows.",
+      "frontend_folder": "pilot/app/frontend satisfies the project structure requirements while keeping client-side Single-Page Application assets isolated from backend services."
+    },
+    "alternatives_considered": [
+      "Vue 3 with Vite and Pinia",
+      "Next.js full-stack framework with React",
+      "Jest paired with Babel or ts-jest",
+      "pnpm as alternative package manager"
+    ],
+    "risks": [
+      "Complex multi-step exam test taking requires defensive client-side persistence (e.g. localStorage) to prevent answer loss during intermittent network disconnects.",
+      "Managing asynchronous background generation and grading jobs requires resilient client-side polling state management to avoid memory leaks or UI stalling."
+    ],
+    "packages": [
+      {
+        "name": "react",
+        "section": "dependencies",
+        "architect_version": "^18.3.1"
+      },
+      {
+        "name": "react-dom",
+        "section": "dependencies",
+        "architect_version": "^18.3.1"
+      },
+      {
+        "name": "clsx",
+        "section": "dependencies",
+        "architect_version": "^2.1.1"
+      },
+      {
+        "name": "tailwind-merge",
+        "section": "dependencies",
+        "architect_version": "^2.5.4"
+      },
+      {
+        "name": "lucide-react",
+        "section": "dependencies",
+        "architect_version": "^0.454.0"
+      },
+      {
+        "name": "typescript",
+        "section": "devDependencies",
+        "architect_version": "^5.6.3"
+      },
+      {
+        "name": "@types/react",
+        "section": "devDependencies",
+        "architect_version": "^18.3.12"
+      },
+      {
+        "name": "@types/react-dom",
+        "section": "devDependencies",
+        "architect_version": "^18.3.1"
+      },
+      {
+        "name": "@types/node",
+        "section": "devDependencies",
+        "architect_version": "^22.8.7"
+      },
+      {
+        "name": "vite",
+        "section": "devDependencies",
+        "architect_version": "^5.4.10"
+      },
+      {
+        "name": "@vitejs/plugin-react",
+        "section": "devDependencies",
+        "architect_version": "^4.3.3"
+      },
+      {
+        "name": "vitest",
+        "section": "devDependencies",
+        "architect_version": "^2.1.4"
+      },
+      {
+        "name": "jsdom",
+        "section": "devDependencies",
+        "architect_version": "^25.0.1"
+      },
+      {
+        "name": "@testing-library/react",
+        "section": "devDependencies",
+        "architect_version": "^16.0.1"
+      },
+      {
+        "name": "@testing-library/jest-dom",
+        "section": "devDependencies",
+        "architect_version": "^6.6.3"
+      },
+      {
+        "name": "tailwindcss",
+        "section": "devDependencies",
+        "architect_version": "^3.4.14"
+      },
+      {
+        "name": "postcss",
+        "section": "devDependencies",
+        "architect_version": "^8.4.47"
+      },
+      {
+        "name": "autoprefixer",
+        "section": "devDependencies",
+        "architect_version": "^10.4.20"
+      }
+    ],
+    "versions": {
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "clsx": "2.1.1",
+      "tailwind-merge": "3.7.3",
+      "lucide-react": "1.88.0",
+      "typescript": "7.0.2",
+      "@types/react": "19.3.3",
+      "@types/react-dom": "19.3.0",
+      "@types/node": "26.6.11",
+      "vite": "8.4.1",
+      "@vitejs/plugin-react": "6.3.1",
+      "vitest": "5.1.2",
+      "jsdom": "31.0.1",
+      "@testing-library/react": "16.3.3",
+      "@testing-library/jest-dom": "8.0.0",
+      "tailwindcss": "4.3.5",
+      "postcss": "8.5.34",
+      "autoprefixer": "10.7.1"
+    }
+  },
+  "feedback": "Keep the stack (React, TypeScript, Vite, Vitest, npm, pilot/app/frontend) but use ONLY the packages that are already in pilot/app/frontend/package.json: react, react-dom, @vitejs/plugin-react, vite, typescript, @types/react, @types/react-dom, vitest, @testing-library/react, @testing-library/jest-dom, jsdom. Do not add tailwindcss, postcss, autoprefixer, lucide-react, clsx, tailwind-merge, react-router-dom, @types/node or @testing-library/user-event: the working T7 code does not need them, and new major versions next to React 18 / Vite 5 risk a broken build. Plain CSS is enough for the pilot.",
+  "version_source": "npm",
+  "version_sources": {
+    "react": "npm",
+    "react-dom": "npm",
+    "clsx": "npm",
+    "tailwind-merge": "npm",
+    "lucide-react": "npm",
+    "typescript": "npm",
+    "@types/react": "npm",
+    "@types/react-dom": "npm",
+    "@types/node": "npm",
+    "vite": "npm",
+    "@vitejs/plugin-react": "npm",
+    "vitest": "npm",
+    "jsdom": "npm",
+    "@testing-library/react": "npm",
+    "@testing-library/jest-dom": "npm",
+    "tailwindcss": "npm",
+    "postcss": "npm",
+    "autoprefixer": "npm"
+  },
+  "npm_current": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "clsx": "2.1.1",
+    "tailwind-merge": "3.7.3",
+    "lucide-react": "1.88.0",
+    "typescript": "7.0.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@types/node": "26.6.11",
+    "vite": "8.4.1",
+    "@vitejs/plugin-react": "6.3.1",
+    "vitest": "5.1.2",
+    "jsdom": "31.0.1",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/jest-dom": "8.0.0",
+    "tailwindcss": "4.3.5",
+    "postcss": "8.5.34",
+    "autoprefixer": "10.7.1"
+  },
+  "ui_stack_architecture_sha256": "102256313e64673bf3ea1eaed35c77dc94336c2e40d4efbcdc49ef97ee4a13be",
+  "llm_usage": {
+    "requests": 1,
+    "prompt_tokens": 9833,
+    "output_tokens": 719,
+    "total_tokens": 12083,
+    "attempts": 1,
+    "duration_seconds": 83.8,
+    "waited_seconds": 0.0,
+    "error": null
+  }
+}
