@@ -157,7 +157,10 @@ class TestGenerateTextFunction(unittest.TestCase):
         for error_code in (400, 401, 403):
             secret_key = f"super-secret-key-{error_code}"
             fake_sdk_client = MagicMock()
-            client_err = ClientError(code=error_code, message="API_KEY_INVALID or permission denied")
+            client_err = ClientError(
+                error_code,
+                {"error": {"code": error_code, "message": "API key not valid", "status": "INVALID_ARGUMENT"}}
+            )
             fake_sdk_client.models.generate_content.side_effect = client_err
 
             config = LLMConfig(provider=LLMProvider.GEMINI, api_key=secret_key)
