@@ -34,6 +34,17 @@ def test_backend_file_context_collects_only_allowed_file_snapshots(tmp_path):
     assert "pilot/app/frontend/App.tsx" not in context["existing_files"]
 
 
+def test_backend_file_context_includes_the_gitignore_baseline(tmp_path):
+    # I19 (#95): the Backend Agent may add pilot_data/ and uploads/, so it needs the current file.
+    (tmp_path / ".gitignore").write_text("__pycache__/\n.venv/\n", encoding="utf-8", newline="\n")
+    (tmp_path / "README.md").write_text("Not for the backend agent.\n", encoding="utf-8")
+
+    context = collect_backend_file_context(tmp_path)
+
+    assert context["existing_files"] == {".gitignore": "__pycache__/\n.venv/\n"}
+    assert context["existing_file_paths"] == [".gitignore"]
+
+
 def test_backend_file_context_skips_pycache_and_binary_files(tmp_path):
     # I18 (#94): a .pyc left by a manual pytest run crashed --backend-patch T3.
     backend_folder = tmp_path / "pilot" / "app" / "backend"

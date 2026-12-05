@@ -171,6 +171,13 @@ def collect_backend_file_context(project_root):
             if path.is_file():
                 candidates.append(path)
 
+    # I19: the .gitignore baseline, so the agent can add pilot_data/ and uploads/
+    # (T4 could not ignore its data folder). Without it, the change would look
+    # like a new file and the patch would not apply.
+    gitignore_path = project_root / GITIGNORE
+    if gitignore_path.is_file() and not gitignore_path.is_symlink():
+        candidates.append(gitignore_path)
+
     existing_files = read_text_snapshot(project_root, candidates)
 
     return {

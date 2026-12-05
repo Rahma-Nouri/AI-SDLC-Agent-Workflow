@@ -3,6 +3,7 @@
 import json
 import shutil
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -197,7 +198,72 @@ def test_backend_patch_works_when_backend_has_a_pycache_folder(tmp_path, approve
     assert outcome["agent_commit"].branch == "agent/T2-attempt-1"
     assert outcome["agent_commit"].committed_files == [CODE, TEST]
     assert len(client.requests) == 1
-    assert "__pycache__" not in client.requests[0]["contents"]  # never shown to the agent
+    # The .pyc is never shown to the agent (the prompt does contain the .gitignore line "__pycache__/").
+    assert "parser.cpython-314.pyc" not in client.requests[0]["contents"]
+
+
+# --- I19 (#95): the Backend Agent may add pilot_data/ and uploads/ to the root .gitignore ---
+
+OLD_GITIGNORE = "__pycache__/\n.venv/\n.pytest_cache/\n"  # what make_backend_repo writes
+
+
+def test_backend_may_add_pilot_data_and_uploads_to_gitignore(tmp_path, approve_h2):
+    repo = make_backend_repo(tmp_path)
+    gitignore = OLD_GITIGNORE + "pilot_data/\nuploads/\n"
+
+    outcome, client = run_backend(repo, client=FakeClient(model_answer({CODE: CODE_TEXT, TEST: TEST_TEXT, ".gitignore": gitignore})))
+
+    commit = outcome["agent_commit"]
+    assert commit.branch == "agent/T2-attempt-1"
+    assert git(repo, "show", "--name-only", "--format=", commit.code_commit).splitlines() == [".gitignore", CODE, TEST]
+    lines = git(repo, "show", f"{commit.code_commit}:.gitignore").splitlines()
+    assert lines == ["__pycache__/", ".venv/", ".pytest_cache/", "pilot_data/", "uploads/"]  # old lines kept
+    # The agent saw the .gitignore baseline in its context.
+    assert ".pytest_cache/" in client.requests[0]["contents"]
+
+
+@pytest.mark.parametrize("content", [
+    "__pycache__/\n.venv/\npilot_data/\n",  # removes .pytest_cache/
+    OLD_GITIGNORE + "node_modules/\n",  # a frontend line, not the backend's
+    OLD_GITIGNORE + ".env.local\n",  # a line nobody may add
+])
+def test_backend_gitignore_may_only_gain_its_allowed_lines(tmp_path, approve_h2, capsys, content):
+    repo = make_backend_repo(tmp_path)
+
+    outcome, _ = run_backend(repo, client=FakeClient(model_answer({CODE: CODE_TEXT, TEST: TEST_TEXT, ".gitignore": content})))
+
+    assert outcome is None
+    assert git(repo, "branch", "--list", "agent/*") == ""  # refused before any branch exists
+    assert (repo / ".gitignore").read_text(encoding="utf-8") == OLD_GITIGNORE
+    assert "Patch generation failed: .gitignore " in capsys.readouterr().out
+
+
+def test_backend_snapshot_and_paths_still_refuse_other_root_files():
+    agent_class = BackendDeveloperAgent
+    for path in ("README.md", ".env", "tests/.gitignore", "pilot/.gitignore"):
+        with pytest.raises(ValueError, match="allowed backend scope"):
+            agent_class._validate_project_snapshot(
+                {"existing_files_complete": True, "existing_file_paths": [path], "existing_files": {path: "x"}}
+            )
+        with pytest.raises(ValueError, match="Backend changes must stay under"):
+            agent_class._validate_changed_file_paths([SimpleNamespace(path=path)])
+
+    # Exactly the root .gitignore is accepted, next to requirements.txt.
+    agent_class._validate_project_snapshot(
+        {"existing_files_complete": True, "existing_file_paths": [".gitignore"], "existing_files": {".gitignore": ""}}
+    )
+    agent_class._validate_changed_file_paths([SimpleNamespace(path=".gitignore"), SimpleNamespace(path="requirements.txt")])
+
+
+def test_backend_prompt_states_the_gitignore_rule(tmp_path, approve_h2):
+    repo = make_backend_repo(tmp_path)
+
+    _outcome, client = run_backend(repo)
+
+    assert (
+        "The only other allowed file is the root .gitignore, and only to add the lines "
+        "pilot_data/ and uploads/. Keep its existing lines." in client.requests[0]["contents"]
+    )
 
 
 @pytest.mark.parametrize(("task_id", "message"), [("T99", "not in the approved backlog"), ("T7", "--frontend-patch T7")])
