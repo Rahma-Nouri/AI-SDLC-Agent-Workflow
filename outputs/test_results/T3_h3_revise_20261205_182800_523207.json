@@ -1,0 +1,55 @@
+{
+  "task_id": "T3",
+  "branch": "agent/T3-attempt-1",
+  "tests_generated": [
+    "tests/test_backend_runtime_config.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_runtime_config.py"
+  ],
+  "environment": [],
+  "validation": [
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/llm_client.py",
+      "line": 29,
+      "message": "imports 'google', but 'google' is not in requirements.txt"
+    },
+    {
+      "check": "criteria_hedge",
+      "file": "outputs/proposed_changes/T3_backend_revise1_20261205_180505_862060_report.json",
+      "line": 2,
+      "message": "assumption 2 says 'only': check that no 'addressed' criterion depends on it"
+    }
+  ],
+  "runs": [],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "failed",
+      "detail": "No revision proposal: external: Gemini 503 (not an agent failure): the model is overloaded or unavailable (2 attempts in 36 s, waited 30 s). Try again later. Details: 503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', 'status': 'UNAVAILABLE'}}",
+      "patch_path": null,
+      "code_commit": null
+    }
+  ],
+  "final_result": "failed",
+  "decision": "needs_revision",
+  "trigger": "h3_revise",
+  "human_feedback": "Good: Gemini + mock only, pinned packages, .env.example, generate_text, honest criteria. Please fix these exact points and keep everything else: 1) If response.text is empty or missing (blocked or empty answer), raise LLMConnectionError with a clear message instead of returning str(response); add a test. 2) Pass timeout_seconds to the SDK (google-genai 2.29.0: http_options=types.HttpOptions(timeout=...) in milliseconds); add a test that the timeout is passed. 3) Test that the key really reaches the SDK: patch google.genai.Client (not _get_sdk_client) and assert Client was called with api_key equal to the GEMINI_API_KEY value; delete the assertion that only re-reads the value the test itself set. 4) Turn SDK ClientError with code 400, 401 or 403 into LLMAuthenticationError (never put the key in the message); add a test. 5) Reject an unknown LLM_PROVIDER value with a clear error instead of falling back to gemini; add a test. Do NOT remove or weaken any existing assertion. Keep criterion 3 not_addressed (no real Gemini call in tests).",
+  "tests_may_change": true,
+  "llm_usage": {
+    "requests": 2,
+    "prompt_tokens": null,
+    "output_tokens": null,
+    "total_tokens": null,
+    "attempts": 2,
+    "duration_seconds": 36.2,
+    "waited_seconds": 30.0,
+    "error": "503"
+  },
+  "regression_tests": [],
+  "regression_owners": {},
+  "regression_runs": [],
+  "regression_not_run": [],
+  "regression_result": null
+}
