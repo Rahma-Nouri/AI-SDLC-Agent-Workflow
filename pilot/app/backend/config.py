@@ -88,11 +88,13 @@ def load_app_config(env_name: Optional[str] = None, secrets_store: Optional[Secr
         raw_db_url = f"sqlite:///{(data_path / db_filename).resolve()}"
 
     # LLM configuration (default provider: gemini)
-    provider_str = store.get_secret("LLM_PROVIDER", LLMProvider.GEMINI.value).lower()
+    provider_raw = store.get_secret("LLM_PROVIDER", LLMProvider.GEMINI.value)
+    provider_str = provider_raw.lower().strip() if provider_raw else LLMProvider.GEMINI.value
     try:
         provider = LLMProvider(provider_str)
     except ValueError:
-        provider = LLMProvider.GEMINI
+        allowed = [p.value for p in LLMProvider]
+        raise ValueError(f"Invalid LLM_PROVIDER '{provider_raw}'. Must be one of: {allowed}")
 
     api_key = store.get_secret("GEMINI_API_KEY")
     model_name = store.get_secret("GEMINI_MODEL", "gemini-2.5-flash")
