@@ -111,6 +111,26 @@ def read_text_file(path, default=""):
     return content.decode("utf-8-sig")
 
 
+def read_text_snapshot(project_root, candidates):
+    """{relative path: text} for the candidates; files that are not text are skipped.
+
+    Binary files (images, .pyc, .db) cannot be shown to the agent anyway, and the
+    agent writes text only (I18: a .pyc crashed --backend-patch T3 before).
+    """
+    existing_files = {}
+    for path in sorted(set(candidates)):
+        try:
+            existing_files[path.relative_to(project_root).as_posix()] = read_text_file(path)
+        except UnicodeDecodeError:
+            continue
+    return existing_files
+
+
+# I18: folders that Python and its tools write next to the code. A .pyc left by
+# a manual pytest run crashed --backend-patch T3 ("can't decode byte 0x8f").
+BACKEND_GENERATED_FOLDERS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+
+
 def collect_backend_file_context(project_root):
     """Collect exact baselines for files the backend agent may propose changing."""
 
@@ -123,6 +143,8 @@ def collect_backend_file_context(project_root):
 
     if backend_root.is_dir():
         for path in backend_root.rglob("*"):
+            if BACKEND_GENERATED_FOLDERS & set(path.relative_to(backend_root).parts):
+                continue
             if path.is_symlink():
                 raise ValueError(
                     f"Symlink found in backend source snapshot: {path}"
@@ -149,11 +171,7 @@ def collect_backend_file_context(project_root):
             if path.is_file():
                 candidates.append(path)
 
-    existing_files = {}
-
-    for path in sorted(set(candidates)):
-        relative_path = path.relative_to(project_root).as_posix()
-        existing_files[relative_path] = read_text_file(path)
+    existing_files = read_text_snapshot(project_root, candidates)
 
     return {
         "existing_files": existing_files,
@@ -189,13 +207,7 @@ def collect_frontend_file_context(project_root, frontend_folder):
     if gitignore_path.is_file() and not gitignore_path.is_symlink():
         candidates.append(gitignore_path)
 
-    existing_files = {}
-
-    for path in sorted(candidates):
-        try:
-            existing_files[path.relative_to(project_root).as_posix()] = read_text_file(path)
-        except UnicodeDecodeError:
-            continue  # An image or other binary file: the agent writes text only.
+    existing_files = read_text_snapshot(project_root, candidates)
 
     return {
         "existing_files": existing_files,

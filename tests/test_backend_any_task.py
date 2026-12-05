@@ -183,6 +183,23 @@ def test_backend_patch_t2_commits_tests_and_records_on_its_own_branch(tmp_path, 
     assert "never binary files" in prompt
 
 
+def test_backend_patch_works_when_backend_has_a_pycache_folder(tmp_path, approve_h2):
+    # I18 (#94): Python leaves __pycache__/*.pyc after a manual test run (ignored by Git).
+    repo = make_backend_repo(tmp_path)
+    pycache = repo / "pilot" / "app" / "backend" / "__pycache__"
+    pycache.mkdir(parents=True)
+    (pycache / "parser.cpython-314.pyc").write_bytes(b"\x8f\x00\xff binary")
+    (repo / "pilot" / "app" / "backend" / ".pytest_cache").mkdir()
+    (repo / "pilot" / "app" / "backend" / ".pytest_cache" / "README.md").write_bytes(b"\x8f cache")
+
+    outcome, client = run_backend(repo)
+
+    assert outcome["agent_commit"].branch == "agent/T2-attempt-1"
+    assert outcome["agent_commit"].committed_files == [CODE, TEST]
+    assert len(client.requests) == 1
+    assert "__pycache__" not in client.requests[0]["contents"]  # never shown to the agent
+
+
 @pytest.mark.parametrize(("task_id", "message"), [("T99", "not in the approved backlog"), ("T7", "--frontend-patch T7")])
 def test_unknown_or_ui_only_task_is_refused_before_gemini(tmp_path, approve_h2, capsys, task_id, message):
     repo = make_backend_repo(tmp_path)
