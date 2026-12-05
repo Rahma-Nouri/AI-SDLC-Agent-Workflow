@@ -25,6 +25,8 @@ import re
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from agents.claude_testing_agent import RECORDS_FOLDER as INDEPENDENT_TESTS_FOLDER
+from agents.claude_testing_agent import IndependentTestReport
 from agents.correction_loop import (
     BACKEND_TESTS, CorrectionLoopReport, agent_reports_on_branch, report_claim_findings, run_revision,
 )
@@ -237,7 +239,39 @@ def show_agent_reports(reports):
     )
 
 
-def show_review(task, summary, report, agent_reports=(), later=()):
+def newest_independent_report(git_agent, pilot_root):
+    """W2: the newest Claude Testing Agent report this branch added, or None."""
+    try:
+        paths = [path for path in git_agent.files_added_on_branch(INDEPENDENT_TESTS_FOLDER + "/")
+                 if path.endswith("_report.json")]
+    except PilotGitError:
+        return None
+    # <task>_<timestamp>_report.json: the timestamp makes the newest sort last.
+    for path in sorted(paths, key=lambda item: PurePosixPath(item).name, reverse=True):
+        try:
+            return IndependentTestReport.model_validate_json((Path(pilot_root) / path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def show_independent_tests(independent):
+    """W2: a separate section, evidence only; the decision logic does not use it."""
+    print("\nIndependent tests (Claude Testing Agent - not written by the code agent):")
+    if independent is None:
+        print("  none yet (run: python main.py --claude-tests)")
+        return
+    print(f"  {independent.status}: {independent.passed} passed, {independent.failed} failed, "
+          f"{independent.errors} errors ({independent.test_file})")
+    if independent.detail:
+        print(f"  ! {independent.detail}")
+    for item in independent.failing_tests:
+        print(f"  - {item.name}: {item.error}")
+    if independent.failing_tests:
+        print("  These tests may be wrong too: read them before using a failure in revise feedback.")
+
+
+def show_review(task, summary, report, agent_reports=(), later=(), independent=None):
     print("\n" + "=" * 70)
     print("H3 - HUMAN REVIEW: IMPLEMENTATION AND TEST EVIDENCE")
     print("=" * 70)
@@ -269,6 +303,7 @@ def show_review(task, summary, report, agent_reports=(), later=()):
             print("  End of the last test output:")
             print("  " + report.runs[-1].output_tail[-1200:].replace("\n", "\n  "))
         show_regression(report)
+    show_independent_tests(independent)
     show_agent_reports(list(agent_reports))
     print("=" * 70)
 
@@ -383,7 +418,7 @@ def run_h3_review(
         show_document_review(task, summary, documents, findings, agent_reports)
     else:
         report, later = h3_evidence(pilot_root, git_agent.files_added_on_branch("outputs/test_results/"))
-        show_review(task, summary, report, agent_reports, later)
+        show_review(task, summary, report, agent_reports, later, newest_independent_report(git_agent, pilot_root))
 
     decision = ask_choice(ask, "Enter 'approve', 'revise', or 'reject': ", ("approve", "revise", "reject"))
     tests_passed = report is not None and report.final_result == "passed"

@@ -17,7 +17,23 @@ from agents.agent_contracts import (
     usage_record,
 )
 from agents.backend_developer import BackendDeveloperAgent
-from agents.correction_loop import BACKEND_TESTS, frontend_tests, initial_feedback_instructions, run_correction_loop
+from agents.claude_testing_agent import RECORDS_FOLDER as CLAUDE_RECORDS_FOLDER
+from agents.claude_testing_agent import (
+    ClaudeTestingAgent,
+    ClaudeTestingError,
+    IndependentTestReport,
+    clean_code,
+    python_problem,
+    read_pytest_result,
+)
+from agents.claude_testing_agent import build_prompt as build_claude_test_prompt
+from agents.correction_loop import (
+    BACKEND_TESTS,
+    OUTPUT_TAIL_CHARS,
+    frontend_tests,
+    initial_feedback_instructions,
+    run_correction_loop,
+)
 from agents.documentation_agent import (
     DOC_TASKS,
     DOCS_FOLDER,
@@ -1423,6 +1439,117 @@ def run_retest_agent_branch(project_root, orchestrator, git_agent=None, environm
     return loop_report
 
 
+def run_claude_tests(project_root, orchestrator, git_agent=None, environment=None, agent=None):
+    """--claude-tests (W2, #96): independent tests by the Claude Testing Agent on the waiting branch.
+
+    One Claude call writes one pytest file from the task, its criteria and the
+    branch's changed NON-test source files. It is saved and run once as a RECORD
+    under outputs/independent_tests/, never under tests/: its failures are
+    evidence for the human at H3, not tests that later regression runs must pass.
+    Backend branches only so far. Nothing is installed, pushed or sent to GitHub.
+    """
+
+    project_root = Path(project_root)
+    approved = request_fresh_approvals(project_root, orchestrator, next_step="the independent tests")
+    if approved is None:
+        return None
+    snapshot, architecture = approved
+
+    git_agent = git_agent or PilotGitAgent(project_root, workflow_root=Path(__file__).resolve().parent)
+    try:
+        branch = git_agent.current_agent_branch()
+    except PilotGitError as error:
+        print(f"\nNothing to test: {error}")
+        return None
+
+    task_id = branch_task_id(branch)
+    task = next((item for item in snapshot["tasks"] if item.get("task_id") == task_id), None)
+    if task is None:
+        print(f"\nTask {task_id} of branch {branch} is not in the approved backlog.")
+        return None
+    role = branch_role(branch)
+    if role != "backend":
+        print(f"\n--claude-tests supports backend branches only so far ({branch} is a {role} branch). No Claude call was made.")
+        return None
+
+    # The code agent's tests are left out on purpose: the tester must not copy their assumptions.
+    suites = test_suites(project_root, snapshot, backend_environment=environment)
+    changed = [
+        project_root / path for path in git_agent.files_added_on_branch(".")
+        if not path.startswith("outputs/") and not suites.is_test(path) and (project_root / path).is_file()
+    ]
+    sources = read_text_snapshot(project_root, changed)
+    if not sources:
+        print(f"\n{branch} changed no source files to test. No Claude call was made.")
+        return None
+
+    # Checked before the Claude call: without the pilot's .venv the tests could not run (nothing is installed).
+    check = no_install_check(environment, PilotEnvironment(project_root))()
+    if check.status != "ready":
+        print(f"\nThe pilot environment is not ready: {check.detail}. No Claude call was made.")
+        print("Prepare it first, for example with: python main.py --retest-agent-branch")
+        return None
+
+    prompt = build_claude_test_prompt(task, sources, read_text_file(project_root / "requirements.txt"))
+    print(f"\nCLAUDE TESTING AGENT on {branch} (one Claude call; nothing is installed or pushed)")
+    print("Source files given to Claude: " + ", ".join(sources))
+    try:
+        generated = (agent or ClaudeTestingAgent()).generate(prompt)
+    except ClaudeTestingError as error:
+        print(f"\nClaude Testing Agent failed: {error}")
+        print("No records were written.")
+        return None
+    print(generated.summary_line())
+
+    before = set(git_agent.changed_paths())
+    folder = project_root / CLAUDE_RECORDS_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    test_path = folder / f"{task_id}_{stamp}_claude_tests.py"  # not *_test.py: a bare pytest must not collect it
+    report_path = folder / f"{task_id}_{stamp}_report.json"
+    test_relative = test_path.relative_to(project_root).as_posix()
+    code = clean_code(generated.text)
+    test_path.write_text(code, encoding="utf-8", newline="\n")
+
+    report = IndependentTestReport(
+        task_id=task_id, branch=branch, test_file=test_relative, status="invalid_output",
+        model=generated.model, duration_seconds=generated.duration_seconds, usage=generated.usage,
+        cost_usd_list_equivalent=generated.cost_usd_list_equivalent, source_files=list(sources),
+    )
+    problem = python_problem(code)
+    if problem:
+        report.detail = problem
+        print(f"Claude's answer is {problem}: saved, not run.")
+    else:
+        # Model-written tests run in the pilot venv: the same trust as the code agent's tests.
+        evidence = run_task_tests(orchestrator, task, project_root, [test_relative],
+                                  architecture=architecture, python_executable=check.python)
+        result = evidence["testing_result"]["checks"][0]
+        output = result["output"] or ""
+        status, passed, failed, errors, failing = read_pytest_result(output, result["exit_code"])
+        report = report.model_copy(update={
+            "status": status, "passed": passed, "failed": failed, "errors": errors, "failing_tests": failing,
+            "test_command": result["command"], "output_tail": output[-OUTPUT_TAIL_CHARS:],
+            "detail": "" if status != "error" else "pytest could not run the tests (see output_tail)",
+        })
+    report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8", newline="\n")
+    print(f"Independent tests: {report.status} ({report.passed} passed, {report.failed} failed, {report.errors} errors)")
+    for item in report.failing_tests:
+        print(f"  - {item.name}: {item.error}")
+
+    # A model-written test might write files into the pilot: stop instead of committing around them.
+    stray = sorted(set(git_agent.changed_paths()) - before - {test_relative, report_path.relative_to(project_root).as_posix()})
+    if stray:
+        print("\nSTOPPED: the independent tests changed files in the pilot workspace: " + ", ".join(stray))
+        print("Nothing was committed. The records and these files are left as they are; check them before the next step.")
+        return {"report": report, "test_path": test_path, "report_path": report_path, "committed": False, "stray": stray}
+
+    commit = git_agent.commit_records(task_id, [test_path, report_path], "Record the independent tests (Claude Testing Agent)")
+    print(f"Records committed on {branch}: {test_relative}, {report_path.name}")
+    print("Nothing was pushed. The result is shown at the next --h3-review.")
+    return {"report": report, "test_path": test_path, "report_path": report_path, "committed": True, "records_commit": commit}
+
+
 def apply_patch_with_pilot_git_agent(
     project_root, patch_path, report_path, record_paths, git_agent=None, role="backend", github=None,
 ):
@@ -2088,6 +2215,7 @@ def legacy_run_blocked(project_root):
     print("  python main.py --docs-patch TASK        (Documentation Agent, e.g. T1)")
     print("  python main.py --h3-review              (review the waiting agent branch)")
     print("  python main.py --retest-agent-branch    (re-run the tests on the waiting branch)")
+    print("  python main.py --claude-tests           (independent tests by the Claude Testing Agent)")
     print("Nothing was changed.")
     return True
 
@@ -2108,6 +2236,12 @@ def main(argv=None):
         "--retest-agent-branch",
         action="store_true",
         help="Request fresh H1 and H2, then re-run the tests on the waiting agent branch (no Gemini request).",
+    )
+    parser.add_argument(
+        "--claude-tests",
+        action="store_true",
+        help="Request fresh H1 and H2, then let the Claude Testing Agent write and run independent tests "
+             "for the waiting backend branch (one Claude call; results shown at H3).",
     )
     parser.add_argument(
         "--h2b-ui-stack",
@@ -2246,6 +2380,10 @@ def main(argv=None):
             project_root=project_root,
             orchestrator=orchestrator,
         )
+        return
+
+    if args.claude_tests:
+        run_claude_tests(project_root=project_root, orchestrator=orchestrator)
         return
 
     if args.sync_pilot_issues:
