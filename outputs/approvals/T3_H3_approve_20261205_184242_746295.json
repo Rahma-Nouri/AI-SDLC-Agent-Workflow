@@ -1,0 +1,57 @@
+{
+  "gate": "H3",
+  "task_id": "T3",
+  "branch": "agent/T3-attempt-1",
+  "decision": "approve",
+  "decided_at": "2026-12-05T18:42:29",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "a47a6bd AI-SDLC Backend Agent: [T3] Record the h3 revise report",
+    "b7c7b08 AI-SDLC Backend Agent: [T3] Record the revision proposal and report",
+    "b4378c3 AI-SDLC Backend Agent: [T3] H3 revision: Fix Google GenAI ClientError instantiation signature in...",
+    "0152426 AI-SDLC Backend Agent: [T3] Record the H3 revision request",
+    "1bb8e4d AI-SDLC Backend Agent: [T3] Record the h3 revise report",
+    "e816c77 AI-SDLC Backend Agent: [T3] Record the revision proposal and report",
+    "067b9fd AI-SDLC Backend Agent: [T3] H3 revision: Implement requested reviewer revisions for T3: raise...",
+    "60b00c1 AI-SDLC Backend Agent: [T3] Record the H3 revision request",
+    "725da8a AI-SDLC Backend Agent: [T3] Record the h3 revise report",
+    "6356955 AI-SDLC Backend Agent: [T3] Record the H3 revision request",
+    "e5b6790 AI-SDLC Backend Agent: [T3] Record the h3 revise report",
+    "c35aa99 AI-SDLC Backend Agent: [T3] Record the revision proposal and report",
+    "65f8f20 AI-SDLC Backend Agent: [T3] H3 revision: Updated backend runtime environment and LLM configuration...",
+    "02d3563 AI-SDLC Backend Agent: [T3] Record the H3 revision request",
+    "7ae4186 AI-SDLC Backend Agent: [T3] Record the correction loop report",
+    "535f864 AI-SDLC Backend Agent: [T3] Record the patch proposal and report",
+    "a238617 AI-SDLC Backend Agent: [T3] Configure runtime environments (development and staging), implement..."
+  ],
+  "reason": "Approved with a noted limit after 3 revisions. Real: Gemini + mock only (google-genai==2.29.0, python-dotenv==1.2.4), key from GEMINI_API_KEY and model from GEMINI_MODEL, .env.example with empty values, import never crashes without a key, generate_text(prompt) for T5/T6, timeout passed to the SDK, empty answer raises an error, unknown provider rejected, key reaches the SDK (mutation-checked), 21 backend tests passed, regression T1+T2+T7 passed. Limits (found by human review): 1) no real Gemini call yet, criterion 3 correctly not_addressed but unresolved_issues is empty again; 2) every 400 is reported as an authentication failure and other SDK errors lose Gemini's message. Context gap found: the approved architecture never named Gemini for the pilot app, the first attempt used OpenAI. Issue #49 stays open until a real call is verified.",
+  "issue": 49,
+  "issue_closed": false,
+  "revisions": [
+    {
+      "record": "T3_H3_revise_20261205_180152_028771.json",
+      "decided_at": "2026-12-05T18:01:36",
+      "feedback": "The pilot app must use Gemini (Google), the same provider the project already uses; the approved context did not say this, so this is new information. Please change T3: 1) Support only two providers: \"gemini\" (default) and \"mock\" (for tests). Remove OpenAI, Anthropic and Ollama. 2) Use the official Google GenAI SDK: add google-genai==2.29.0 and python-dotenv==1.2.4 to requirements.txt. Read the key from GEMINI_API_KEY and the model name from GEMINI_MODEL (default \"gemini-2.5-flash\"); load .env for local development and add a committed .env.example with empty values only. Importing must never crash when the key is missing. 3) Add one simple function that later tasks T5 and T6 will call: generate_text(prompt: str) -> str. With provider \"mock\" it returns a fixed text without any network call; with \"gemini\" but no key it raises a clear error that names GEMINI_API_KEY (never print or log the key). 4) Tests must check what is really sent to the SDK (model name, prompt, that the key from GEMINI_API_KEY is used) with a fake SDK client, and the missing-key error. No real network call in tests. 5) Remove misleading code: sanitize_prompt_text (it only strips spaces), the made-up X-Do-Not-Train / X-No-Cache headers, and the word \"encrypted\". 6) Honest criteria: criterion 1 = development and staging settings profiles load (say \"settings profiles\", not \"operational servers\"); criterion 2 = keys come from environment variables / .env and are never in code (say this, not \"secure store\"); criterion 3: a real Gemini call is not done in tests, so mark it not_addressed with that reason and list it in unresolved_issues. Mark a criterion addressed only if a named test proves it.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T3_H3_revise_20261205_182721_659259.json",
+      "decided_at": "2026-12-05T18:27:03",
+      "feedback": "Good: Gemini + mock only, pinned packages, .env.example, generate_text, honest criteria. Please fix these exact points and keep everything else: 1) If response.text is empty or missing (blocked or empty answer), raise LLMConnectionError with a clear message instead of returning str(response); add a test. 2) Pass timeout_seconds to the SDK (google-genai 2.29.0: http_options=types.HttpOptions(timeout=...) in milliseconds); add a test that the timeout is passed. 3) Test that the key really reaches the SDK: patch google.genai.Client (not _get_sdk_client) and assert Client was called with api_key equal to the GEMINI_API_KEY value; delete the assertion that only re-reads the value the test itself set. 4) Turn SDK ClientError with code 400, 401 or 403 into LLMAuthenticationError (never put the key in the message); add a test. 5) Reject an unknown LLM_PROVIDER value with a clear error instead of falling back to gemini; add a test. Do NOT remove or weaken any existing assertion. Keep criterion 3 not_addressed (no real Gemini call in tests).",
+      "tests_may_change": true
+    },
+    {
+      "record": "T3_H3_revise_20261205_182853_038653.json",
+      "decided_at": "2026-12-05T18:28:39",
+      "feedback": "Good: Gemini + mock only, pinned packages, .env.example, generate_text, honest criteria. Please fix these exact points and keep everything else: 1) If response.text is empty or missing (blocked or empty answer), raise LLMConnectionError with a clear message instead of returning str(response); add a test. 2) Pass timeout_seconds to the SDK (google-genai 2.29.0: http_options=types.HttpOptions(timeout=...) in milliseconds); add a test that the timeout is passed. 3) Test that the key really reaches the SDK: patch google.genai.Client (not _get_sdk_client) and assert Client was called with api_key equal to the GEMINI_API_KEY value; delete the assertion that only re-reads the value the test itself set. 4) Turn SDK ClientError with code 400, 401 or 403 into LLMAuthenticationError (never put the key in the message); add a test. 5) Reject an unknown LLM_PROVIDER value with a clear error instead of falling back to gemini; add a test. Do NOT remove or weaken any existing assertion. Keep criterion 3 not_addressed (no real Gemini call in tests).",
+      "tests_may_change": true
+    },
+    {
+      "record": "T3_H3_revise_20261205_183504_343495.json",
+      "decided_at": "2026-12-05T18:34:42",
+      "feedback": "One test fails: test_sdk_client_auth_errors_mapped_to_llm_authentication_error raises \"TypeError: APIError.__init__() got an unexpected keyword argument 'message'\" at ClientError(code=error_code, message=...). In the installed google-genai 2.29.0 the signature is APIError.__init__(self, code, response_json, response=None) (see google/genai/errors.py). Build the error like this: ClientError(error_code, {\"error\": {\"code\": error_code, \"message\": \"API key not valid\", \"status\": \"INVALID_ARGUMENT\"}}). Also check that llm_client.py reads the code of a ClientError correctly (the attribute is .code). Change only what is needed for this; keep all other code and tests, and do NOT remove or weaken any assertion. Keep criterion 3 not_addressed.",
+      "tests_may_change": true
+    }
+  ]
+}
