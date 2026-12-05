@@ -1,0 +1,89 @@
+{
+  "task_id": "T2",
+  "branch": "agent/T2-attempt-2",
+  "tests_generated": [
+    "tests/test_backend_parser.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_parser.py"
+  ],
+  "environment": [
+    {
+      "status": "ready",
+      "python": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe",
+      "packages": [
+        "SQLAlchemy>=2.0.0",
+        "pypdf>=4.0.0",
+        "pytest==9.1.1",
+        "reportlab>=4.0.0"
+      ],
+      "installed_now": false,
+      "detail": "Packages unchanged since the last approval."
+    }
+  ],
+  "validation": [
+    {
+      "check": "criteria_strong_claim",
+      "file": "outputs/proposed_changes/T2_backend_revise1_20261203_133738_869123_report.json",
+      "line": 1,
+      "message": "criterion 1 'Extraction libraries are benchmarked against multi-column an': strong claim 'benchmarked' - check that a test really proves it"
+    },
+    {
+      "check": "criteria_strong_claim",
+      "file": "outputs/proposed_changes/T2_backend_revise1_20261203_133738_869123_report.json",
+      "line": 2,
+      "message": "criterion 2 'Parsing pipeline successfully extracts text content without ': strong claim 'without' - check that a test really proves it"
+    }
+  ],
+  "runs": [
+    {
+      "attempt": 0,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_parser.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "........                                                                 [100%]\n8 passed in 0.56s\n"
+    }
+  ],
+  "fix_attempts": [],
+  "final_result": "passed",
+  "decision": "ready_for_review",
+  "trigger": "retest",
+  "human_feedback": null,
+  "tests_may_change": false,
+  "llm_usage": {
+    "requests": 0,
+    "prompt_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0,
+    "attempts": null,
+    "duration_seconds": null,
+    "waited_seconds": null,
+    "error": null
+  },
+  "regression_tests": [
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx",
+    "tests/test_backend_database.py"
+  ],
+  "regression_owners": {
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx": "T7",
+    "tests/test_backend_database.py": "T1"
+  },
+  "regression_runs": [
+    {
+      "attempt": 0,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_database.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "..                                                                       [100%]\n2 passed in 1.08s\n"
+    },
+    {
+      "attempt": 0,
+      "command": "npx.cmd --no vitest run src/components/PracticeExamView.test.tsx",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "\n RUN  v1.6.1 C:/Users/HP/OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem/1st semester/AI-SDLC-pilot-workspace/pilot/app/frontend\n\n ✓ src/components/PracticeExamView.test.tsx  (4 tests) 801ms\n\n Test Files  1 passed (1)\n      Tests  4 passed (4)\n   Start at  15:52:13\n   Duration  10.07s (transform 131ms, setup 992ms, collect 3.33s, tests 801ms, environment 3.51s, prepare 1.05s)\n\n"
+    }
+  ],
+  "regression_not_run": [],
+  "regression_result": "passed"
+}
