@@ -1,0 +1,64 @@
+{
+  "gate": "H3",
+  "task_id": "T2",
+  "branch": "agent/T2-attempt-2",
+  "decision": "approve",
+  "decided_at": "2026-12-05T16:44:02",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "4832717 AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "4332193 AI-SDLC Backend Agent: [T2] Record the revision proposal and report",
+    "2512166 AI-SDLC Backend Agent: [T2] H3 revision: Implement true column de-interleaving using pypdf...",
+    "d4d3775 AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "6dafdba AI-SDLC Backend Agent: [T2] Record the retest report",
+    "0994cd0 AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "aad5734 AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "e631f73 AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "49e005c AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "53e1e11 AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "28b1507 AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "c91c05d AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "1c199c8 AI-SDLC Backend Agent: [T2] Record the fix proposal and report",
+    "2c35be0 AI-SDLC Backend Agent: [T2] Fix: H3 revision: Address revision feedback for document parsing spi",
+    "e29fd5b AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "0e638d3 AI-SDLC Backend Agent: [T2] Record the correction loop report",
+    "bf12abb AI-SDLC Backend Agent: [T2] Record the patch proposal and report",
+    "359af42 AI-SDLC Backend Agent: [T2] Integrate pypdf as the PDF extraction library, removing native stream..."
+  ],
+  "reason": "Approved with a noted limit after 2 revisions. Real: column separation by x position (pypdf visitor_text), real no-mixing and Q2-before-Q3 checks, layout vs plain difference asserted, removed checks restored, 8 passed, regression T1+T7 passed. Limit (found by human review, not by the agent or its tests): 1) the test PDF draws the left column first, so plain mode also passes; a row-by-row PDF is needed to prove the fix is needed; 2) regression: single-column pages with right-aligned text (e.g. \"(5 points)\") are detected as multi_column and the labels move to the end of the page (3-items-per-side rule too loose); 3) transformed right columns are not detected; 4) report overstates criterion 2 and lists no unresolved issues. Issue #48 stays open for these points.",
+  "issue": 48,
+  "issue_closed": false,
+  "revisions": [
+    {
+      "record": "T2_H3_revise_20261203_133612_755833.json",
+      "decided_at": "2026-12-03T13:35:24",
+      "feedback": "Good: real pypdf, fallback removed, separate parse_file/parse_text, real two-column PDF made with reportlab inside the test. Please fix: 1) Criterion 1 is overstated: benchmark_extraction only times pypdf on two generated PDFs; no other library or extraction mode is compared and no quality is measured. Either add a real comparison (pypdf extraction_mode plain vs layout) with a measured result checked in a test, or mark the criterion not_addressed with that reason. 2) The two-column test only checks substrings and would pass even if the columns were mixed line by line. Add assertions on reading order (Question 1 before Question 2, Question 3 before Question 4, and no output line that contains text from both columns) and assert layout_detected == \"multi_column\". If pypdf cannot keep the columns apart, mark criterion 2 not_addressed and explain why. 3) parse_bytes treats any non-PDF bytes as text (latin-1 never fails), so UnsupportedFormatError is unreachable. Refuse binary data that is not a PDF and not a known text extension with UnsupportedFormatError, and add a test for it. 4) Remove the unused imports (PdfReadError in parser.py, os in the test).",
+      "tests_may_change": true
+    },
+    {
+      "record": "T2_H3_revise_20261203_134245_204394.json",
+      "decided_at": "2026-12-03T13:42:36",
+      "feedback": "Better: plain vs layout benchmark, UnsupportedFormatError with a test, unused imports removed, Q1 before Q2 and Q3 before Q4. Still to fix: 1) The \"no mixing\" check allows exactly the mixing: it fails only when Question 1 and Question 3 share a line WITHOUT a gap. In layout mode they do share a line (that is also why layout_detected becomes multi_column). Either really separate the columns (for example pypdf visitor_text with the x position: the whole left column first, then the right column) and assert that no output line contains text from both columns and that Question 2 comes before Question 3; or mark criterion 2 not_addressed with the reason \"layout mode keeps row order; columns are not separated\" and list it in unresolved_issues. Both choices are acceptable; honesty matters more than passing. 2) The benchmark test does not compare the modes: assert a measured difference between layout and plain, or say in the evidence that the comparison is only recorded, not checked, and mark criterion 1 not_addressed. 3) Put back the removed checks: Section A: Algorithms, Option A: O(n log n), Section B: Systems Architecture, Option A: LRU Policy in the two-column test, and char_count/page_count > 0 for single_column.pdf in the benchmark test. 4) Do NOT remove or weaken any existing assertion. Mark a criterion addressed only if a test proves it.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T2_H3_revise_20261203_134457_178638.json",
+      "decided_at": "2026-12-03T13:44:30",
+      "feedback": "Better: plain vs layout benchmark, UnsupportedFormatError with a test, unused imports removed, Q1 before Q2 and Q3 before Q4. Still to fix: 1) The \"no mixing\" check allows exactly the mixing: it fails only when Question 1 and Question 3 share a line WITHOUT a gap. In layout mode they do share a line (that is also why layout_detected becomes multi_column). Either really separate the columns (for example pypdf visitor_text with the x position: the whole left column first, then the right column) and assert that no output line contains text from both columns and that Question 2 comes before Question 3; or mark criterion 2 not_addressed with the reason \"layout mode keeps row order; columns are not separated\" and list it in unresolved_issues. Both choices are acceptable; honesty matters more than passing. 2) The benchmark test does not compare the modes: assert a measured difference between layout and plain, or say in the evidence that the comparison is only recorded, not checked, and mark criterion 1 not_addressed. 3) Put back the removed checks: Section A: Algorithms, Option A: O(n log n), Section B: Systems Architecture, Option A: LRU Policy in the two-column test, and char_count/page_count > 0 for single_column.pdf in the benchmark test. 4) Do NOT remove or weaken any existing assertion. Mark a criterion addressed only if a test proves it.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T2_H3_revise_20261203_141217_258033.json",
+      "decided_at": "2026-12-03T14:12:09",
+      "feedback": "Better: plain vs layout benchmark, UnsupportedFormatError with a test, unused imports removed, Q1 before Q2 and Q3 before Q4. Still to fix: 1) The \"no mixing\" check allows exactly the mixing: it fails only when Question 1 and Question 3 share a line WITHOUT a gap. In layout mode they do share a line (that is also why layout_detected becomes multi_column). Either really separate the columns (for example pypdf visitor_text with the x position: the whole left column first, then the right column) and assert that no output line contains text from both columns and that Question 2 comes before Question 3; or mark criterion 2 not_addressed with the reason \"layout mode keeps row order; columns are not separated\" and list it in unresolved_issues. Both choices are acceptable; honesty matters more than passing. 2) The benchmark test does not compare the modes: assert a measured difference between layout and plain, or say in the evidence that the comparison is only recorded, not checked, and mark criterion 1 not_addressed. 3) Put back the removed checks: Section A: Algorithms, Option A: O(n log n), Section B: Systems Architecture, Option A: LRU Policy in the two-column test, and char_count/page_count > 0 for single_column.pdf in the benchmark test. 4) Do NOT remove or weaken any existing assertion. Mark a criterion addressed only if a test proves it.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T2_H3_revise_20261205_155611_612170.json",
+      "decided_at": "2026-12-05T15:55:57",
+      "feedback": "Better: plain vs layout benchmark, UnsupportedFormatError with a test, unused imports removed, Q1 before Q2 and Q3 before Q4. Still to fix: 1) The \"no mixing\" check allows exactly the mixing: it fails only when Question 1 and Question 3 share a line WITHOUT a gap. In layout mode they do share a line (that is also why layout_detected becomes multi_column). Either really separate the columns (for example pypdf visitor_text with the x position: the whole left column first, then the right column) and assert that no output line contains text from both columns and that Question 2 comes before Question 3; or mark criterion 2 not_addressed with the reason \"layout mode keeps row order; columns are not separated\" and list it in unresolved_issues. Both choices are acceptable; honesty matters more than passing. 2) The benchmark test does not compare the modes: assert a measured difference between layout and plain, or say in the evidence that the comparison is only recorded, not checked, and mark criterion 1 not_addressed. 3) Put back the removed checks: Section A: Algorithms, Option A: O(n log n), Section B: Systems Architecture, Option A: LRU Policy in the two-column test, and char_count/page_count > 0 for single_column.pdf in the benchmark test. 4) Do NOT remove or weaken any existing assertion. Mark a criterion addressed only if a test proves it.",
+      "tests_may_change": true
+    }
+  ]
+}
