@@ -16,11 +16,6 @@ from pilot.app.backend.parser import (
 
 
 def generate_two_column_pdf_bytes() -> bytes:
-    """
-    Generates a genuine two-column PDF in memory using ReportLab.
-    Left column: Section A questions.
-    Right column: Section B questions.
-    """
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=letter)
 
@@ -48,9 +43,6 @@ def generate_two_column_pdf_bytes() -> bytes:
 
 
 def generate_single_column_pdf_bytes() -> bytes:
-    """
-    Generates a single column structured exam PDF in memory.
-    """
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=letter)
     c.setFont("Helvetica-Bold", 14)
@@ -94,27 +86,43 @@ class TestDocumentParserPypdf(unittest.TestCase):
         # Assert multi-column layout is detected
         self.assertEqual(result.layout_detected, "multi_column")
 
-        # Assert reading order within each column
+        # Restored explicit text assertions
+        self.assertIn("Section A: Algorithms", result.text)
+        self.assertIn("Option A: O(n log n)", result.text)
+        self.assertIn("Section B: Systems Architecture", result.text)
+        self.assertIn("Option A: LRU Policy", result.text)
+
+        pos_sec_a = result.text.find("Section A: Algorithms")
         pos_q1 = result.text.find("Question 1: What is Quicksort complexity")
         pos_q2 = result.text.find("Question 2: Define dynamic programming")
+        pos_sec_b = result.text.find("Section B: Systems Architecture")
         pos_q3 = result.text.find("Question 3: Describe cache line replacement")
         pos_q4 = result.text.find("Question 4: What is virtual memory address translation?")
 
+        self.assertNotEqual(pos_sec_a, -1)
         self.assertNotEqual(pos_q1, -1)
         self.assertNotEqual(pos_q2, -1)
+        self.assertNotEqual(pos_sec_b, -1)
         self.assertNotEqual(pos_q3, -1)
         self.assertNotEqual(pos_q4, -1)
 
-        # Question 1 before Question 2, Question 3 before Question 4
+        # Reading order: left column completes before right column starts
+        self.assertLess(pos_sec_a, pos_q1)
         self.assertLess(pos_q1, pos_q2)
+        self.assertLess(pos_q2, pos_sec_b)
+        self.assertLess(pos_sec_b, pos_q3)
         self.assertLess(pos_q3, pos_q4)
 
-        # Assert layout mode keeps columns distinct with whitespace separation
-        # and no line combines question headers into a single corrupted line
+        # Strict structural separation: no single line contains text from both columns
+        left_markers = ["Section A:", "Question 1:", "Question 2:", "Option A: O(n log n)", "Option B: O(n^2)"]
+        right_markers = ["Section B:", "Question 3:", "Question 4:", "Option A: LRU Policy", "Option B: Random Drop"]
+
         for line in result.text.splitlines():
+            has_left = any(m in line for m in left_markers)
+            has_right = any(m in line for m in right_markers)
             self.assertFalse(
-                "Question 1" in line and "Question 3" in line and "    " not in line,
-                "Columns merged together without separation."
+                has_left and has_right,
+                f"Line mixes content from both left and right columns: {line}"
             )
 
     def test_unsupported_binary_format_raises_gracefully(self):
@@ -147,20 +155,41 @@ class TestDocumentParserPypdf(unittest.TestCase):
         self.assertIn("single_column.pdf", benchmarks)
         self.assertIn("multi_column.pdf", benchmarks)
 
+        # Restored single column assertions
+        single_bench = benchmarks["single_column.pdf"]
+        for mode in ("column_aware", "layout", "plain"):
+            self.assertIn(mode, single_bench)
+            self.assertGreater(single_bench[mode]["char_count"], 0)
+            self.assertGreater(single_bench[mode]["page_count"], 0)
+            self.assertGreaterEqual(single_bench[mode]["duration_seconds"], 0.0)
+
         two_col_bench = benchmarks["multi_column.pdf"]
+        self.assertIn("column_aware", two_col_bench)
         self.assertIn("layout", two_col_bench)
         self.assertIn("plain", two_col_bench)
 
+        col_aware_mode = two_col_bench["column_aware"]
         layout_mode = two_col_bench["layout"]
         plain_mode = two_col_bench["plain"]
 
+        self.assertGreater(col_aware_mode["char_count"], 0)
         self.assertGreater(layout_mode["char_count"], 0)
         self.assertGreater(plain_mode["char_count"], 0)
-        self.assertGreaterEqual(layout_mode["duration_seconds"], 0.0)
-        self.assertGreaterEqual(plain_mode["duration_seconds"], 0.0)
 
-        # Layout mode preserves column gaps as whitespace, yielding more spacing
-        self.assertGreaterEqual(layout_mode["multi_column_separated_lines"], 3)
+        # Benchmark comparison check: layout mode pads whitespace between columns horizontally
+        # yielding significantly higher character count than plain mode
+        self.assertGreater(
+            layout_mode["char_count"],
+            plain_mode["char_count"],
+            "Layout mode should produce more characters due to inter-column spatial padding"
+        )
+
+        # In column-aware mode, columns are decoupled into distinct sequential lines
+        self.assertGreater(
+            col_aware_mode["line_count"],
+            plain_mode["line_count"],
+            "Column-aware mode should have more discrete vertical lines than plain merged mode"
+        )
 
 
 if __name__ == "__main__":
