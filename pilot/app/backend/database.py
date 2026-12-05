@@ -10,7 +10,15 @@ try:
 except ImportError:
     HAVE_SQLALCHEMY = False
 
-DEFAULT_DB_FILE = Path(os.environ.get("PILOT_DATA_DIR", ".")) / "pilot_app.db"
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+DEFAULT_DATA_DIR = REPO_ROOT / "pilot_data"
+
+
+def get_default_data_dir() -> Path:
+    env_dir = os.environ.get("PILOT_DATA_DIR")
+    if env_dir:
+        return Path(env_dir)
+    return DEFAULT_DATA_DIR
 
 
 def _parse_sqlite_path(url: str) -> Path:
@@ -25,7 +33,7 @@ def get_engine(database_url: str = None):
     if not database_url:
         url = os.environ.get("DATABASE_URL")
         if not url:
-            db_path = DEFAULT_DB_FILE.resolve()
+            db_path = get_default_data_dir().resolve() / "pilot_app.db"
             db_path.parent.mkdir(parents=True, exist_ok=True)
             url = f"sqlite:///{db_path}"
         database_url = url

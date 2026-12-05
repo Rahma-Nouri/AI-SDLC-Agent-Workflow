@@ -1,0 +1,248 @@
+--- a/pilot/app/backend/database.py
++++ b/pilot/app/backend/database.py
+@@ -10,7 +10,15 @@
+ except ImportError:
+     HAVE_SQLALCHEMY = False
+ 
+-DEFAULT_DB_FILE = Path(os.environ.get("PILOT_DATA_DIR", ".")) / "pilot_app.db"
++REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
++DEFAULT_DATA_DIR = REPO_ROOT / "pilot_data"
++
++
++def get_default_data_dir() -> Path:
++    env_dir = os.environ.get("PILOT_DATA_DIR")
++    if env_dir:
++        return Path(env_dir)
++    return DEFAULT_DATA_DIR
+ 
+ 
+ def _parse_sqlite_path(url: str) -> Path:
+@@ -25,7 +33,7 @@
+     if not database_url:
+         url = os.environ.get("DATABASE_URL")
+         if not url:
+-            db_path = DEFAULT_DB_FILE.resolve()
++            db_path = get_default_data_dir().resolve() / "pilot_app.db"
+             db_path.parent.mkdir(parents=True, exist_ok=True)
+             url = f"sqlite:///{db_path}"
+         database_url = url
+--- a/pilot/app/backend/main.py
++++ b/pilot/app/backend/main.py
+@@ -1,7 +1,7 @@
+ import os
+ import uuid
+ from contextlib import asynccontextmanager
+-from datetime import datetime, timezone
++from datetime import datetime
+ from pathlib import Path
+ from typing import Optional
+ 
+@@ -9,7 +9,7 @@
+ from fastapi.middleware.cors import CORSMiddleware
+ from pydantic import BaseModel
+ 
+-from pilot.app.backend.database import get_engine, get_session_factory, init_db
++from pilot.app.backend.database import get_default_data_dir, get_engine, get_session_factory, init_db
+ from pilot.app.backend.models import Document, User
+ from pilot.app.backend.parser import (
+     CorruptedDocumentError,
+@@ -37,8 +37,8 @@
+ 
+ 
+ def get_storage_dir() -> Path:
+-    base_dir = Path(os.environ.get("PILOT_DATA_DIR", "."))
+-    uploads_dir = base_dir / "uploads"
++    base_dir = get_default_data_dir()
++    uploads_dir = (base_dir / "uploads").resolve()
+     uploads_dir.mkdir(parents=True, exist_ok=True)
+     return uploads_dir
+ 
+@@ -109,13 +109,27 @@
+             doc_id = str(uuid.uuid4())
+ 
+             file_bytes = await file.read()
+-            filename = file.filename or "document.bin"
++            # Sanitize filename: take only name part, stripping directory components
++            safe_filename = Path(file.filename or "document.bin").name
++            if not safe_filename:
++                safe_filename = "document.bin"
++
+             storage_dir = get_storage_dir()
+-            stored_file_path = storage_dir / f"{doc_id}_{filename}"
+-            stored_file_path.write_bytes(file_bytes)
+-
++            target_path = (storage_dir / f"{doc_id}_{safe_filename}").resolve()
++
++            # Enforce that stored file is strictly inside the uploads directory
+             try:
+-                extraction = parser.parse_bytes(file_bytes, filename_hint=filename)
++                target_path.relative_to(storage_dir)
++            except ValueError:
++                raise HTTPException(
++                    status_code=status.HTTP_400_BAD_REQUEST,
++                    detail="Invalid file path.",
++                )
++
++            target_path.write_bytes(file_bytes)
++
++            try:
++                extraction = parser.parse_bytes(file_bytes, filename_hint=safe_filename)
+                 doc_status = "PARSED"
+                 parsed_text = extraction.text
+                 message = "File accepted for extraction."
+@@ -125,7 +139,7 @@
+                     user_id=demo_user.id,
+                     title=title,
+                     doc_type=doc_type,
+-                    storage_path=str(stored_file_path),
++                    storage_path=str(target_path),
+                     parsed_text=None,
+                     status="FAILED",
+                 )
+@@ -145,7 +159,7 @@
+                 user_id=demo_user.id,
+                 title=title,
+                 doc_type=doc_type,
+-                storage_path=str(stored_file_path),
++                storage_path=str(target_path),
+                 parsed_text=parsed_text,
+                 status=doc_status,
+             )
+@@ -154,7 +168,7 @@
+ 
+             return DocumentUploadResponse(
+                 document_id=doc_id,
+-                status="PROCESSING" if doc_status == "PENDING" else doc_status,
++                status=doc_status,
+                 message=message,
+             )
+ 
+@@ -183,7 +197,7 @@
+                 document_id=doc.id,
+                 title=doc.title,
+                 doc_type=doc.doc_type,
+-                status="READY" if doc.status == "PARSED" else doc.status,
++                status=doc.status,
+                 extracted_char_count=extracted_len,
+                 created_at=created_at_str,
+             )
+--- a/tests/test_backend_ingestion.py
++++ b/tests/test_backend_ingestion.py
+@@ -8,7 +8,6 @@
+ from reportlab.lib.pagesizes import letter
+ from reportlab.pdfgen import canvas
+ 
+-from pilot.app.backend.database import get_session_factory
+ from pilot.app.backend.main import DEMO_USER_EMAIL, create_app
+ from pilot.app.backend.models import Document, User
+ 
+@@ -25,6 +24,7 @@
+ 
+ class TestDocumentIngestionPipeline(unittest.TestCase):
+     def setUp(self):
++        self.original_pilot_data_dir = os.environ.get("PILOT_DATA_DIR")
+         self.temp_dir = tempfile.TemporaryDirectory()
+         self.temp_path = Path(self.temp_dir.name)
+         self.db_path = self.temp_path / "test_ingestion.db"
+@@ -38,6 +38,10 @@
+     def tearDown(self):
+         self.client_context.__exit__(None, None, None)
+         self.temp_dir.cleanup()
++        if self.original_pilot_data_dir is not None:
++            os.environ["PILOT_DATA_DIR"] = self.original_pilot_data_dir
++        else:
++            os.environ.pop("PILOT_DATA_DIR", None)
+ 
+     def test_upload_pdf_exam_file_and_verify_persistence_and_detail(self):
+         pdf_bytes = make_sample_pdf_bytes("What is the time complexity of binary search?")
+@@ -66,14 +70,14 @@
+             self.assertIsNotNone(user)
+             self.assertEqual(user.email, DEMO_USER_EMAIL)
+ 
+-        # Verify GET /api/v1/documents/{document_id}
++        # Verify GET /api/v1/documents/{document_id} returns PARSED status matching POST
+         get_resp = self.client.get(f"/api/v1/documents/{doc_id}")
+         self.assertEqual(get_resp.status_code, 200)
+         get_data = get_resp.json()
+         self.assertEqual(get_data["document_id"], doc_id)
+         self.assertEqual(get_data["title"], "Past Exam 2023")
+         self.assertEqual(get_data["doc_type"], "EXAM_SAMPLE")
+-        self.assertEqual(get_data["status"], "READY")
++        self.assertEqual(get_data["status"], "PARSED")
+         self.assertGreater(get_data["extracted_char_count"], 0)
+         self.assertIn("created_at", get_data)
+ 
+@@ -100,16 +104,71 @@
+ 
+         get_resp = self.client.get(f"/api/v1/documents/{doc_id}")
+         self.assertEqual(get_resp.status_code, 200)
+-        self.assertEqual(get_resp.json()["status"], "READY")
++        self.assertEqual(get_resp.json()["status"], "PARSED")
+         self.assertEqual(get_resp.json()["extracted_char_count"], len(raw_questions.strip()))
+ 
+-    def test_upload_unsupported_format_returns_415(self):
++    def test_upload_path_traversal_filename_stores_safely_inside_uploads(self):
++        content = b"Safe content with malicious path attempt"
++        files = {"file": ("../../evil.txt", content, "text/plain")}
++        data = {"doc_type": "EXAM_SAMPLE", "title": "Traversal Test"}
++
++        response = self.client.post("/api/v1/documents", data=data, files=files)
++        self.assertEqual(response.status_code, 202)
++        doc_id = response.json()["document_id"]
++
++        session_factory = self.app.state.session_factory
++        with session_factory() as session:
++            doc = session.query(Document).filter_by(id=doc_id).first()
++            self.assertIsNotNone(doc)
++            stored_path = Path(doc.storage_path).resolve()
++            uploads_dir = (self.temp_path / "uploads").resolve()
++
++            # Must be inside uploads directory
++            self.assertTrue(stored_path.is_relative_to(uploads_dir))
++            # Stored filename must start with doc_id prefix and have only base name 'evil.txt'
++            self.assertEqual(stored_path.name, f"{doc_id}_evil.txt")
++            self.assertTrue(stored_path.exists())
++
++    def test_upload_broken_pdf_returns_202_and_failed_status_with_db_row(self):
++        broken_pdf_bytes = b"%PDF-1.4\nCORRUPTED_NOT_REAL_PDF_STREAM\n%%EOF"
++        files = {"file": ("broken_exam.pdf", broken_pdf_bytes, "application/pdf")}
++        data = {"doc_type": "EXAM_SAMPLE", "title": "Broken Exam"}
++
++        response = self.client.post("/api/v1/documents", data=data, files=files)
++        self.assertEqual(response.status_code, 202)
++        payload = response.json()
++        doc_id = payload["document_id"]
++        self.assertEqual(payload["status"], "FAILED")
++        self.assertIn("Extraction failed", payload["message"])
++
++        session_factory = self.app.state.session_factory
++        with session_factory() as session:
++            doc = session.query(Document).filter_by(id=doc_id).first()
++            self.assertIsNotNone(doc)
++            self.assertEqual(doc.status, "FAILED")
++            self.assertIsNone(doc.parsed_text)
++            self.assertTrue(Path(doc.storage_path).exists())
++
++        get_resp = self.client.get(f"/api/v1/documents/{doc_id}")
++        self.assertEqual(get_resp.status_code, 200)
++        self.assertEqual(get_resp.json()["status"], "FAILED")
++        self.assertEqual(get_resp.json()["extracted_char_count"], 0)
++
++    def test_upload_unsupported_format_returns_415_and_persists_failed_row(self):
+         binary_junk = b"\x00\x01\x02\x03NOT_A_PDF_OR_TEXT"
+         files = {"file": ("unsupported.bin", binary_junk, "application/octet-stream")}
+         data = {"doc_type": "EXAM_SAMPLE", "title": "Invalid File"}
+ 
+         response = self.client.post("/api/v1/documents", data=data, files=files)
+         self.assertEqual(response.status_code, 415)
++
++        session_factory = self.app.state.session_factory
++        with session_factory() as session:
++            doc = session.query(Document).filter_by(title="Invalid File").first()
++            self.assertIsNotNone(doc)
++            self.assertEqual(doc.status, "FAILED")
++            self.assertIsNone(doc.parsed_text)
++            self.assertTrue(Path(doc.storage_path).exists())
+ 
+     def test_get_nonexistent_document_returns_404(self):
+         response = self.client.get("/api/v1/documents/nonexistent-id-0000")

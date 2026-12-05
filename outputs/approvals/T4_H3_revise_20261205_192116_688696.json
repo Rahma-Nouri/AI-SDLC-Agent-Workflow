@@ -1,0 +1,16 @@
+{
+  "gate": "H3",
+  "task_id": "T4",
+  "branch": "agent/T4-attempt-1",
+  "decision": "revise",
+  "decided_at": "2026-12-05T19:21:02",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "e327d81 AI-SDLC Backend Agent: [T4] Record the correction loop report",
+    "69519c9 AI-SDLC Backend Agent: [T4] Record the patch proposal and report",
+    "d41f700 AI-SDLC Backend Agent: [T4] Implement FastAPI application with document ingestion endpoints (POST..."
+  ],
+  "notes": "Good: honest criteria, reuse of T1/T2 code, CORS, 202/404/415. Please fix these exact points and keep everything else: 1) Security: never use the uploaded filename as a path. Use only Path(filename).name (no folder parts, no \"..\"), always keep the id prefix, and check that the final path is inside the uploads folder; add a test that uploads \"../../evil.txt\" and asserts the file is stored inside the uploads folder with the id prefix. 2) Make the data folder independent of where the app is started: default PILOT_DATA_DIR = a fixed folder pilot_data/ at the repository root (computed from the location of main.py), used for both uploads and the default SQLite file; add \"pilot_data/\" and \"uploads/\" to .gitignore. 3) GET /api/v1/documents/{id} must return the same status values as POST (PARSED / FAILED), not READY; remove the unused PROCESSING mapping. 4) Tests: add a broken-PDF test that checks 202 + status FAILED and the FAILED database row; make the 415 test check the FAILED database row too; restore the old PILOT_DATA_DIR value in tearDown. Do NOT remove or weaken any existing assertion.",
+  "tests_may_change": true
+}

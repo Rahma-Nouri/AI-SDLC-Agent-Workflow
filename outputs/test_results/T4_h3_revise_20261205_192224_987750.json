@@ -1,0 +1,130 @@
+{
+  "task_id": "T4",
+  "branch": "agent/T4-attempt-1",
+  "tests_generated": [
+    "tests/test_backend_ingestion.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_ingestion.py"
+  ],
+  "environment": [
+    {
+      "status": "ready",
+      "python": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe",
+      "packages": [
+        "SQLAlchemy>=2.0.0",
+        "fastapi==0.165.2",
+        "google-genai==2.29.0",
+        "pypdf>=4.0.0",
+        "pytest==9.1.1",
+        "python-dotenv==1.2.4",
+        "python-multipart==0.0.34",
+        "reportlab>=4.0.0",
+        "uvicorn==0.55.0"
+      ],
+      "installed_now": false,
+      "detail": "Packages unchanged since the last approval."
+    }
+  ],
+  "validation": [
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/main.py",
+      "line": 10,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "criteria_no_test",
+      "file": "outputs/proposed_changes/T4_backend_revise1_20261205_192208_223046_report.json",
+      "line": 1,
+      "message": "criterion 1 'API accepts uploads of past exam files and raw question list': addressed, but the evidence names no existing test"
+    },
+    {
+      "check": "criteria_no_test",
+      "file": "outputs/proposed_changes/T4_backend_revise1_20261205_192208_223046_report.json",
+      "line": 2,
+      "message": "criterion 2 'Uploaded files are stored in the persistence layer with stud': addressed, but the evidence names no existing test"
+    },
+    {
+      "check": "criteria_no_test",
+      "file": "outputs/proposed_changes/T4_backend_revise1_20261205_192208_223046_report.json",
+      "line": 3,
+      "message": "criterion 3 'Ingestion service processes file contents using the document': addressed, but the evidence names no existing test"
+    },
+    {
+      "check": "criteria_hedge",
+      "file": "outputs/proposed_changes/T4_backend_revise1_20261205_192208_223046_report.json",
+      "line": 1,
+      "message": "assumption 1 says 'only': check that no 'addressed' criterion depends on it"
+    },
+    {
+      "check": "removed_assertions",
+      "file": "tests/test_backend_ingestion.py",
+      "line": 0,
+      "message": "commit 1f52406: 2 assert lines removed, 21 added; no longer checked by any test: 'READY'"
+    }
+  ],
+  "runs": [
+    {
+      "attempt": 1,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_ingestion.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "......                                                                   [100%]\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n6 passed, 1 warning in 1.66s\n"
+    }
+  ],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "committed",
+      "detail": "Implement requested reviewer revisions for document ingestion: secure filename sanitization and path boundary validation; default repository-root-anchored PILOT_DATA_DIR ('pilot_data/'); unify GET and POST document status responses (PARSED / FAILED); update tests to cover path traversal attack attempts, broken-PDF 202/FAILED persistence, 415 persistence assertions, and restore PILOT_DATA_DIR in tearDown.",
+      "patch_path": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\outputs\\proposed_changes\\T4_backend_revise1_20261205_192208_223046.patch",
+      "code_commit": "1f52406"
+    }
+  ],
+  "final_result": "passed",
+  "decision": "ready_for_review",
+  "trigger": "h3_revise",
+  "human_feedback": "Good: honest criteria, reuse of T1/T2 code, CORS, 202/404/415. Please fix these exact points and keep everything else: 1) Security: never use the uploaded filename as a path. Use only Path(filename).name (no folder parts, no \"..\"), always keep the id prefix, and check that the final path is inside the uploads folder; add a test that uploads \"../../evil.txt\" and asserts the file is stored inside the uploads folder with the id prefix. 2) Make the data folder independent of where the app is started: default PILOT_DATA_DIR = a fixed folder pilot_data/ at the repository root (computed from the location of main.py), used for both uploads and the default SQLite file; add \"pilot_data/\" and \"uploads/\" to .gitignore. 3) GET /api/v1/documents/{id} must return the same status values as POST (PARSED / FAILED), not READY; remove the unused PROCESSING mapping. 4) Tests: add a broken-PDF test that checks 202 + status FAILED and the FAILED database row; make the 415 test check the FAILED database row too; restore the old PILOT_DATA_DIR value in tearDown. Do NOT remove or weaken any existing assertion.",
+  "tests_may_change": true,
+  "llm_usage": {
+    "requests": 1,
+    "prompt_tokens": 32683,
+    "output_tokens": 6195,
+    "total_tokens": 38878,
+    "attempts": 1,
+    "duration_seconds": 50.3,
+    "waited_seconds": 0.0,
+    "error": null
+  },
+  "regression_tests": [
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx",
+    "tests/test_backend_database.py",
+    "tests/test_backend_parser.py",
+    "tests/test_backend_runtime_config.py"
+  ],
+  "regression_owners": {
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx": "T7",
+    "tests/test_backend_database.py": "T1",
+    "tests/test_backend_parser.py": "T2",
+    "tests/test_backend_runtime_config.py": "T3"
+  },
+  "regression_runs": [
+    {
+      "attempt": 0,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_database.py tests/test_backend_parser.py tests/test_backend_runtime_config.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": ".....................                                                    [100%]\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\google\\genai\\types.py:42\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\google\\genai\\types.py:42: DeprecationWarning: '_UnionGenericAlias' is deprecated and slated for removal in Python 3.17\n    VersionedUnionType = Union[builtin_types.UnionType, _UnionGenericAlias]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n21 passed, 1 warning in 1.09s\n"
+    },
+    {
+      "attempt": 0,
+      "command": "npx.cmd --no vitest run src/components/PracticeExamView.test.tsx",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "\n RUN  v1.6.1 C:/Users/HP/OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem/1st semester/AI-SDLC-pilot-workspace/pilot/app/frontend\n\n ✓ src/components/PracticeExamView.test.tsx  (4 tests) 888ms\n\n Test Files  1 passed (1)\n      Tests  4 passed (4)\n   Start at  19:22:20\n   Duration  3.18s (transform 77ms, setup 408ms, collect 511ms, tests 888ms, environment 882ms, prepare 175ms)\n\n"
+    }
+  ],
+  "regression_not_run": [],
+  "regression_result": "passed"
+}
