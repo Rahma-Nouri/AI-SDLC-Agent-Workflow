@@ -1,0 +1,46 @@
+{
+  "task_id": "T3",
+  "summary": "Fix Google GenAI ClientError instantiation signature in test_backend_runtime_config.py according to google-genai 2.29.0 APIError constructor signature.",
+  "patch": "--- a/tests/test_backend_runtime_config.py\n+++ b/tests/test_backend_runtime_config.py\n@@ -157,7 +157,10 @@\n         for error_code in (400, 401, 403):\n             secret_key = f\"super-secret-key-{error_code}\"\n             fake_sdk_client = MagicMock()\n-            client_err = ClientError(code=error_code, message=\"API_KEY_INVALID or permission denied\")\n+            client_err = ClientError(\n+                error_code,\n+                {\"error\": {\"code\": error_code, \"message\": \"API key not valid\", \"status\": \"INVALID_ARGUMENT\"}}\n+            )\n             fake_sdk_client.models.generate_content.side_effect = client_err\n \n             config = LLMConfig(provider=LLMProvider.GEMINI, api_key=secret_key)\n",
+  "changed_files": [
+    {
+      "path": "tests/test_backend_runtime_config.py",
+      "purpose": "Test runtime environment configuration, secrets resolution, and LLM client error handling with proper google-genai ClientError instantiation."
+    }
+  ],
+  "acceptance_criteria": [
+    {
+      "criterion": "Application runtime environments (development and staging) are operational.",
+      "status": "addressed",
+      "evidence": "AppConfig and load_app_config support development and staging profiles with distinct database and LLM defaults, verified by unit tests in tests/test_backend_runtime_config.py."
+    },
+    {
+      "criterion": "API keys and configuration secrets are managed through a secure store.",
+      "status": "addressed",
+      "evidence": "SecretsStore manages runtime secrets from environment variables, avoiding hardcoded credentials and masking them from error exceptions, tested in tests/test_backend_runtime_config.py."
+    },
+    {
+      "criterion": "Connectivity and authentication to designated LLM provider APIs are verified.",
+      "status": "not_addressed",
+      "evidence": "Live external connectivity and real API key authentication against third-party endpoints is not addressed in offline unit test environments per reviewer instruction."
+    }
+  ],
+  "tests_added": [
+    "tests/test_backend_runtime_config.py"
+  ],
+  "assumptions": [
+    "google-genai 2.29.0 ClientError/APIError constructor expects positional arguments (code, response_json, response=None)."
+  ],
+  "unresolved_issues": [],
+  "llm_usage": {
+    "requests": 2,
+    "prompt_tokens": 28606,
+    "output_tokens": 3084,
+    "total_tokens": 31690,
+    "attempts": 2,
+    "duration_seconds": 92.6,
+    "waited_seconds": 30.0,
+    "error": null
+  },
+  "human_feedback_initial": null
+}
