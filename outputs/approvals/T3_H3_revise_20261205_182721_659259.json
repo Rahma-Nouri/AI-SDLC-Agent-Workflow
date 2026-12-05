@@ -1,0 +1,20 @@
+{
+  "gate": "H3",
+  "task_id": "T3",
+  "branch": "agent/T3-attempt-1",
+  "decision": "revise",
+  "decided_at": "2026-12-05T18:27:03",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "e5b6790 AI-SDLC Backend Agent: [T3] Record the h3 revise report",
+    "c35aa99 AI-SDLC Backend Agent: [T3] Record the revision proposal and report",
+    "65f8f20 AI-SDLC Backend Agent: [T3] H3 revision: Updated backend runtime environment and LLM configuration...",
+    "02d3563 AI-SDLC Backend Agent: [T3] Record the H3 revision request",
+    "7ae4186 AI-SDLC Backend Agent: [T3] Record the correction loop report",
+    "535f864 AI-SDLC Backend Agent: [T3] Record the patch proposal and report",
+    "a238617 AI-SDLC Backend Agent: [T3] Configure runtime environments (development and staging), implement..."
+  ],
+  "notes": "Good: Gemini + mock only, pinned packages, .env.example, generate_text, honest criteria. Please fix these exact points and keep everything else: 1) If response.text is empty or missing (blocked or empty answer), raise LLMConnectionError with a clear message instead of returning str(response); add a test. 2) Pass timeout_seconds to the SDK (google-genai 2.29.0: http_options=types.HttpOptions(timeout=...) in milliseconds); add a test that the timeout is passed. 3) Test that the key really reaches the SDK: patch google.genai.Client (not _get_sdk_client) and assert Client was called with api_key equal to the GEMINI_API_KEY value; delete the assertion that only re-reads the value the test itself set. 4) Turn SDK ClientError with code 400, 401 or 403 into LLMAuthenticationError (never put the key in the message); add a test. 5) Reject an unknown LLM_PROVIDER value with a clear error instead of falling back to gemini; add a test. Do NOT remove or weaken any existing assertion. Keep criterion 3 not_addressed (no real Gemini call in tests).",
+  "tests_may_change": true
+}
