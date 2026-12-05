@@ -1,7 +1,7 @@
 import os
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -9,7 +9,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from pilot.app.backend.database import get_engine, get_session_factory, init_db
+from pilot.app.backend.database import get_default_data_dir, get_engine, get_session_factory, init_db
 from pilot.app.backend.models import Document, User
 from pilot.app.backend.parser import (
     CorruptedDocumentError,
@@ -37,8 +37,8 @@ class DocumentDetailResponse(BaseModel):
 
 
 def get_storage_dir() -> Path:
-    base_dir = Path(os.environ.get("PILOT_DATA_DIR", "."))
-    uploads_dir = base_dir / "uploads"
+    base_dir = get_default_data_dir()
+    uploads_dir = (base_dir / "uploads").resolve()
     uploads_dir.mkdir(parents=True, exist_ok=True)
     return uploads_dir
 
@@ -109,13 +109,27 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
             doc_id = str(uuid.uuid4())
 
             file_bytes = await file.read()
-            filename = file.filename or "document.bin"
+            # Sanitize filename: take only name part, stripping directory components
+            safe_filename = Path(file.filename or "document.bin").name
+            if not safe_filename:
+                safe_filename = "document.bin"
+
             storage_dir = get_storage_dir()
-            stored_file_path = storage_dir / f"{doc_id}_{filename}"
-            stored_file_path.write_bytes(file_bytes)
+            target_path = (storage_dir / f"{doc_id}_{safe_filename}").resolve()
+
+            # Enforce that stored file is strictly inside the uploads directory
+            try:
+                target_path.relative_to(storage_dir)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid file path.",
+                )
+
+            target_path.write_bytes(file_bytes)
 
             try:
-                extraction = parser.parse_bytes(file_bytes, filename_hint=filename)
+                extraction = parser.parse_bytes(file_bytes, filename_hint=safe_filename)
                 doc_status = "PARSED"
                 parsed_text = extraction.text
                 message = "File accepted for extraction."
@@ -125,7 +139,7 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
                     user_id=demo_user.id,
                     title=title,
                     doc_type=doc_type,
-                    storage_path=str(stored_file_path),
+                    storage_path=str(target_path),
                     parsed_text=None,
                     status="FAILED",
                 )
@@ -145,7 +159,7 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
                 user_id=demo_user.id,
                 title=title,
                 doc_type=doc_type,
-                storage_path=str(stored_file_path),
+                storage_path=str(target_path),
                 parsed_text=parsed_text,
                 status=doc_status,
             )
@@ -154,7 +168,7 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
 
             return DocumentUploadResponse(
                 document_id=doc_id,
-                status="PROCESSING" if doc_status == "PENDING" else doc_status,
+                status=doc_status,
                 message=message,
             )
 
@@ -183,7 +197,7 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
                 document_id=doc.id,
                 title=doc.title,
                 doc_type=doc.doc_type,
-                status="READY" if doc.status == "PARSED" else doc.status,
+                status=doc.status,
                 extracted_char_count=extracted_len,
                 created_at=created_at_str,
             )
