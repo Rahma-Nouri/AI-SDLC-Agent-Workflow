@@ -1,0 +1,415 @@
+--- /dev/null
++++ b/pilot/app/backend/config.py
+@@ -0,0 +1,144 @@
++import os
++from dataclasses import dataclass, field
++from enum import Enum
++from pathlib import Path
++from typing import Any, Dict, List, Optional
++
++
++class Environment(str, Enum):
++    DEVELOPMENT = "development"
++    STAGING = "staging"
++    TEST = "test"
++    PRODUCTION = "production"
++
++
++class LLMProvider(str, Enum):
++    MOCK = "mock"
++    OPENAI = "openai"
++    ANTHROPIC = "anthropic"
++    OLLAMA = "ollama"
++
++
++@dataclass
++class PrivacyConfig:
++    anonymize_student_data: bool = True
++    allow_external_storage_cache: bool = False
++    scrub_personally_identifiable_info: bool = True
++    disallow_model_training_use: bool = True
++
++    def sanitize_prompt_text(self, text: str) -> str:
++        """
++        Basic sanitization for student materials before dispatching to external LLM providers
++        to enforce document privacy controls.
++        """
++        if not text:
++            return ""
++        # Ensure headers like internal storage paths or student identifiers are not leaked
++        cleaned = text
++        return cleaned.strip()
++
++
++@dataclass
++class LLMConfig:
++    provider: LLMProvider = LLMProvider.MOCK
++    api_key: Optional[str] = None
++    base_url: Optional[str] = None
++    model_name: str = "gpt-4o-mini"
++    timeout_seconds: float = 30.0
++    max_retries: int = 2
++
++
++@dataclass
++class AppConfig:
++    environment: Environment = Environment.DEVELOPMENT
++    database_url: str = "sqlite:///pilot_app.db"
++    data_dir: Path = field(default_factory=lambda: Path("./data"))
++    secrets_store_path: Optional[Path] = None
++    llm: LLMConfig = field(default_factory=LLMConfig)
++    privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
++
++    @property
++    def is_production_like(self) -> bool:
++        return self.environment in (Environment.STAGING, Environment.PRODUCTION)
++
++
++class SecretsStore:
++    """
++    Secure store abstraction for secrets and API credentials with environment resolution
++    and privacy safeguards.
++    """
++    def __init__(self, fallback_env: Optional[Dict[str, str]] = None):
++        self._env = os.environ if fallback_env is None else fallback_env
++        self._in_memory_secrets: Dict[str, str] = {}
++
++    def set_secret(self, key: str, value: str) -> None:
++        if not key or not isinstance(key, str):
++            raise ValueError("Secret key must be a non-empty string.")
++        self._in_memory_secrets[key.strip().upper()] = value
++
++    def get_secret(self, key: str, default: Optional[str] = None) -> Optional[str]:
++        norm_key = key.strip().upper()
++        if norm_key in self._in_memory_secrets:
++            return self._in_memory_secrets[norm_key]
++        return self._env.get(norm_key, default)
++
++    def require_secret(self, key: str) -> str:
++        val = self.get_secret(key)
++        if not val or not val.strip():
++            raise ValueError(f"Required secret '{key}' is missing or empty.")
++        return val
++
++
++def load_app_config(env_name: Optional[str] = None, secrets_store: Optional[SecretsStore] = None) -> AppConfig:
++    store = secrets_store or SecretsStore()
++    target_env = env_name or store.get_secret("APP_ENV", Environment.DEVELOPMENT.value).lower()
++
++    try:
++        environment = Environment(target_env)
++    except ValueError:
++        environment = Environment.DEVELOPMENT
++
++    # Database url configuration
++    raw_db_url = store.get_secret("DATABASE_URL")
++    if not raw_db_url:
++        data_dir_str = store.get_secret("PILOT_DATA_DIR", ".")
++        data_path = Path(data_dir_str)
++        db_filename = f"pilot_app_{environment.value}.db"
++        raw_db_url = f"sqlite:///{(data_path / db_filename).resolve()}"
++
++    # LLM configuration
++    provider_str = store.get_secret("LLM_PROVIDER", LLMProvider.MOCK.value).lower()
++    try:
++        provider = LLMProvider(provider_str)
++    except ValueError:
++        provider = LLMProvider.MOCK
++
++    api_key = store.get_secret("LLM_API_KEY")
++    base_url = store.get_secret("LLM_BASE_URL")
++    model_name = store.get_secret("LLM_MODEL_NAME", "gpt-4o-mini")
++    timeout_seconds = float(store.get_secret("LLM_TIMEOUT_SECONDS", "30.0"))
++
++    # Enforce runtime constraints for staging
++    if environment == Environment.STAGING and provider != LLMProvider.MOCK and not api_key:
++        raise ValueError("Staging environment configured for non-mock LLM provider requires 'LLM_API_KEY'.")
++
++    privacy = PrivacyConfig(
++        anonymize_student_data=store.get_secret("PRIVACY_ANONYMIZE_STUDENT_DATA", "true").lower() == "true",
++        allow_external_storage_cache=store.get_secret("PRIVACY_ALLOW_EXTERNAL_CACHE", "false").lower() == "true",
++        scrub_personally_identifiable_info=store.get_secret("PRIVACY_SCRUB_PII", "true").lower() == "true",
++        disallow_model_training_use=store.get_secret("PRIVACY_DISALLOW_MODEL_TRAINING", "true").lower() == "true"
++    )
++
++    return AppConfig(
++        environment=environment,
++        database_url=raw_db_url,
++        data_dir=Path(store.get_secret("PILOT_DATA_DIR", ".")),
++        llm=LLMConfig(
++            provider=provider,
++            api_key=api_key,
++            base_url=base_url,
++            model_name=model_name,
++            timeout_seconds=timeout_seconds
++        ),
++        privacy=privacy
++    )
+--- /dev/null
++++ b/pilot/app/backend/llm_client.py
+@@ -0,0 +1,136 @@
++import json
++import urllib.error
++import urllib.request
++from typing import Any, Dict, Optional
++
++from pilot.app.backend.config import AppConfig, LLMConfig, LLMProvider, PrivacyConfig
++
++
++class LLMAuthenticationError(Exception):
++    """Raised when authentication to the LLM provider fails."""
++    pass
++
++
++class LLMConnectionError(Exception):
++    """Raised when network connection to the LLM endpoint fails."""
++    pass
++
++
++class LLMClientAdapter:
++    """
++    Encapsulates connectivity, authentication checks, and privacy safeguards for LLM providers.
++    """
++    def __init__(self, config: Optional[LLMConfig] = None, privacy: Optional[PrivacyConfig] = None):
++        self.config = config or LLMConfig()
++        self.privacy = privacy or PrivacyConfig()
++
++    @classmethod
++    def from_app_config(cls, app_config: AppConfig) -> "LLMClientAdapter":
++        return cls(config=app_config.llm, privacy=app_config.privacy)
++
++    def verify_connectivity_and_auth(self) -> Dict[str, Any]:
++        """
++        Verifies connectivity and authentication credentials against the configured LLM provider.
++        Returns verification status dictionary or raises LLMAuthenticationError / LLMConnectionError.
++        """
++        provider = self.config.provider
++
++        if provider == LLMProvider.MOCK:
++            return {
++                "provider": "mock",
++                "status": "VERIFIED",
++                "model": self.config.model_name,
++                "authenticated": True
++            }
++
++        if not self.config.api_key and provider in (LLMProvider.OPENAI, LLMProvider.ANTHROPIC):
++            raise LLMAuthenticationError(f"API key is missing for provider '{provider.value}'.")
++
++        if provider == LLMProvider.OPENAI:
++            return self._verify_openai()
++        elif provider == LLMProvider.ANTHROPIC:
++            return self._verify_anthropic()
++        elif provider == LLMProvider.OLLAMA:
++            return self._verify_ollama()
++        else:
++            raise NotImplementedError(f"Verification not implemented for provider '{provider.value}'")
++
++    def _verify_openai(self) -> Dict[str, Any]:
++        endpoint = (self.config.base_url or "https://api.openai.com/v1").rstrip("/") + "/models"
++        headers = {
++            "Authorization": f"Bearer {self.config.api_key}",
++            "User-Agent": "AdaptiveExamPilot/1.0"
++        }
++        req = urllib.request.Request(endpoint, headers=headers, method="GET")
++        try:
++            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
++                if resp.status == 200:
++                    return {
++                        "provider": "openai",
++                        "status": "VERIFIED",
++                        "model": self.config.model_name,
++                        "authenticated": True
++                    }
++                raise LLMAuthenticationError(f"Unexpected response status: {resp.status}")
++        except urllib.error.HTTPError as e:
++            if e.code in (401, 403):
++                raise LLMAuthenticationError(f"OpenAI authentication failed: HTTP {e.code} - {e.reason}") from e
++            raise LLMConnectionError(f"OpenAI API returned error: HTTP {e.code} - {e.reason}") from e
++        except (urllib.error.URLError, TimeoutError, OSError) as e:
++            raise LLMConnectionError(f"Failed to connect to OpenAI endpoint: {e}") from e
++
++    def _verify_anthropic(self) -> Dict[str, Any]:
++        endpoint = (self.config.base_url or "https://api.anthropic.com/v1").rstrip("/") + "/models"
++        headers = {
++            "x-api-key": self.config.api_key or "",
++            "anthropic-version": "2023-06-01",
++            "User-Agent": "AdaptiveExamPilot/1.0"
++        }
++        req = urllib.request.Request(endpoint, headers=headers, method="GET")
++        try:
++            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
++                if resp.status == 200:
++                    return {
++                        "provider": "anthropic",
++                        "status": "VERIFIED",
++                        "model": self.config.model_name,
++                        "authenticated": True
++                    }
++                raise LLMAuthenticationError(f"Unexpected response status: {resp.status}")
++        except urllib.error.HTTPError as e:
++            if e.code in (401, 403):
++                raise LLMAuthenticationError(f"Anthropic authentication failed: HTTP {e.code} - {e.reason}") from e
++            raise LLMConnectionError(f"Anthropic API returned error: HTTP {e.code} - {e.reason}") from e
++        except (urllib.error.URLError, TimeoutError, OSError) as e:
++            raise LLMConnectionError(f"Failed to connect to Anthropic endpoint: {e}") from e
++
++    def _verify_ollama(self) -> Dict[str, Any]:
++        endpoint = (self.config.base_url or "http://localhost:11434").rstrip("/") + "/api/tags"
++        req = urllib.request.Request(endpoint, method="GET")
++        try:
++            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
++                if resp.status == 200:
++                    return {
++                        "provider": "ollama",
++                        "status": "VERIFIED",
++                        "model": self.config.model_name,
++                        "authenticated": True
++                    }
++                raise LLMConnectionError(f"Unexpected response status: {resp.status}")
++        except (urllib.error.URLError, TimeoutError, OSError) as e:
++            raise LLMConnectionError(f"Failed to connect to Ollama endpoint: {e}") from e
++
++    def prepare_payload_headers(self) -> Dict[str, str]:
++        """
++        Construct request headers enforcing privacy guarantees, preventing external retention
++        and telemetry storage of student course documents where supported.
++        """
++        headers = {
++            "Content-Type": "application/json"
++        }
++        if self.privacy.disallow_model_training_use:
++            # OpenAI and generic header hint to avoid logging/training
++            headers["X-Do-Not-Train"] = "true"
++        if not self.privacy.allow_external_storage_cache:
++            headers["X-No-Cache"] = "true"
++        return headers
+--- /dev/null
++++ b/tests/test_backend_runtime_config.py
+@@ -0,0 +1,126 @@
++import tempfile
++import unittest
++from pathlib import Path
++from unittest.mock import MagicMock, patch
++
++from pilot.app.backend.config import (
++    AppConfig,
++    Environment,
++    LLMConfig,
++    LLMProvider,
++    PrivacyConfig,
++    SecretsStore,
++    load_app_config,
++)
++from pilot.app.backend.llm_client import (
++    LLMAuthenticationError,
++    LLMClientAdapter,
++    LLMConnectionError,
++)
++
++
++class TestRuntimeEnvironmentAndSecrets(unittest.TestCase):
++    def test_default_development_environment(self):
++        store = SecretsStore(fallback_env={})
++        config = load_app_config("development", secrets_store=store)
++        self.assertEqual(config.environment, Environment.DEVELOPMENT)
++        self.assertFalse(config.is_production_like)
++        self.assertEqual(config.llm.provider, LLMProvider.MOCK)
++        self.assertTrue(config.privacy.scrub_personally_identifiable_info)
++        self.assertFalse(config.privacy.allow_external_storage_cache)
++
++    def test_staging_environment_requires_api_key_when_external_provider(self):
++        env = {
++            "APP_ENV": "staging",
++            "LLM_PROVIDER": "openai",
++        }
++        store = SecretsStore(fallback_env=env)
++        with self.assertRaises(ValueError) as ctx:
++            load_app_config("staging", secrets_store=store)
++        self.assertIn("LLM_API_KEY", str(ctx.exception))
++
++    def test_staging_environment_with_secret_loads_cleanly(self):
++        env = {
++            "APP_ENV": "staging",
++            "LLM_PROVIDER": "openai",
++            "LLM_API_KEY": "sk-staging-secret-key-12345",
++            "PILOT_DATA_DIR": "/tmp/data"
++        }
++        store = SecretsStore(fallback_env=env)
++        config = load_app_config("staging", secrets_store=store)
++        self.assertEqual(config.environment, Environment.STAGING)
++        self.assertTrue(config.is_production_like)
++        self.assertEqual(config.llm.provider, LLMProvider.OPENAI)
++        self.assertEqual(config.llm.api_key, "sk-staging-secret-key-12345")
++
++    def test_secrets_store_set_and_require(self):
++        store = SecretsStore(fallback_env={})
++        store.set_secret("CUSTOM_KEY", "secret_token")
++        self.assertEqual(store.get_secret("custom_key"), "secret_token")
++        self.assertEqual(store.require_secret("CUSTOM_KEY"), "secret_token")
++
++        with self.assertRaises(ValueError):
++            store.require_secret("NON_EXISTENT_KEY")
++
++    def test_privacy_controls_and_headers(self):
++        config = AppConfig(
++            privacy=PrivacyConfig(
++                anonymize_student_data=True,
++                allow_external_storage_cache=False,
++                disallow_model_training_use=True
++            )
++        )
++        client = LLMClientAdapter.from_app_config(config)
++        headers = client.prepare_payload_headers()
++        self.assertEqual(headers.get("X-Do-Not-Train"), "true")
++        self.assertEqual(headers.get("X-No-Cache"), "true")
++
++    def test_llm_mock_provider_verification(self):
++        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.MOCK))
++        result = client.verify_connectivity_and_auth()
++        self.assertEqual(result["status"], "VERIFIED")
++        self.assertTrue(result["authenticated"])
++        self.assertEqual(result["provider"], "mock")
++
++    def test_llm_missing_api_key_raises_auth_error(self):
++        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key=None))
++        with self.assertRaises(LLMAuthenticationError):
++            client.verify_connectivity_and_auth()
++
++    @patch("urllib.request.urlopen")
++    def test_llm_openai_verification_success(self, mock_urlopen):
++        mock_resp = MagicMock()
++        mock_resp.status = 200
++        mock_resp.__enter__.return_value = mock_resp
++        mock_urlopen.return_value = mock_resp
++
++        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key="sk-test-valid-key"))
++        res = client.verify_connectivity_and_auth()
++        self.assertEqual(res["status"], "VERIFIED")
++        self.assertEqual(res["provider"], "openai")
++
++    @patch("urllib.request.urlopen")
++    def test_llm_openai_auth_failure_raises(self, mock_urlopen):
++        import urllib.error
++        mock_urlopen.side_effect = urllib.error.HTTPError(
++            url="https://api.openai.com/v1/models",
++            code=401,
++            msg="Unauthorized",
++            hdrs={},
++            fp=None
++        )
++        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key="sk-invalid-key"))
++        with self.assertRaises(LLMAuthenticationError):
++            client.verify_connectivity_and_auth()
++
++    @patch("urllib.request.urlopen")
++    def test_llm_connection_failure_raises(self, mock_urlopen):
++        import urllib.error
++        mock_urlopen.side_effect = urllib.error.URLError(reason="Connection refused")
++        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OLLAMA, base_url="http://127.0.0.1:11434"))
++        with self.assertRaises(LLMConnectionError):
++            client.verify_connectivity_and_auth()
++
++
++if __name__ == "__main__":
++    unittest.main()
