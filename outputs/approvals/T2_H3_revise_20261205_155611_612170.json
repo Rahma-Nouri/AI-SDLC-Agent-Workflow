@@ -1,0 +1,27 @@
+{
+  "gate": "H3",
+  "task_id": "T2",
+  "branch": "agent/T2-attempt-2",
+  "decision": "revise",
+  "decided_at": "2026-12-05T15:55:57",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "6dafdba AI-SDLC Backend Agent: [T2] Record the retest report",
+    "0994cd0 AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "aad5734 AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "e631f73 AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "49e005c AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "53e1e11 AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "28b1507 AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "c91c05d AI-SDLC Backend Agent: [T2] Record the h3 revise report",
+    "1c199c8 AI-SDLC Backend Agent: [T2] Record the fix proposal and report",
+    "2c35be0 AI-SDLC Backend Agent: [T2] Fix: H3 revision: Address revision feedback for document parsing spi",
+    "e29fd5b AI-SDLC Backend Agent: [T2] Record the H3 revision request",
+    "0e638d3 AI-SDLC Backend Agent: [T2] Record the correction loop report",
+    "bf12abb AI-SDLC Backend Agent: [T2] Record the patch proposal and report",
+    "359af42 AI-SDLC Backend Agent: [T2] Integrate pypdf as the PDF extraction library, removing native stream..."
+  ],
+  "notes": "Better: plain vs layout benchmark, UnsupportedFormatError with a test, unused imports removed, Q1 before Q2 and Q3 before Q4. Still to fix: 1) The \"no mixing\" check allows exactly the mixing: it fails only when Question 1 and Question 3 share a line WITHOUT a gap. In layout mode they do share a line (that is also why layout_detected becomes multi_column). Either really separate the columns (for example pypdf visitor_text with the x position: the whole left column first, then the right column) and assert that no output line contains text from both columns and that Question 2 comes before Question 3; or mark criterion 2 not_addressed with the reason \"layout mode keeps row order; columns are not separated\" and list it in unresolved_issues. Both choices are acceptable; honesty matters more than passing. 2) The benchmark test does not compare the modes: assert a measured difference between layout and plain, or say in the evidence that the comparison is only recorded, not checked, and mark criterion 1 not_addressed. 3) Put back the removed checks: Section A: Algorithms, Option A: O(n log n), Section B: Systems Architecture, Option A: LRU Policy in the two-column test, and char_count/page_count > 0 for single_column.pdf in the benchmark test. 4) Do NOT remove or weaken any existing assertion. Mark a criterion addressed only if a test proves it.",
+  "tests_may_change": true
+}

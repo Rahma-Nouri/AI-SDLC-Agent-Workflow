@@ -1,0 +1,15 @@
+{
+  "gate": "H3",
+  "task_id": "T2",
+  "branch": "agent/T2-attempt-2",
+  "decision": "revise",
+  "decided_at": "2026-12-03T13:35:24",
+  "latest_tests": "passed",
+  "agent_commits": [
+    "0e638d3 AI-SDLC Backend Agent: [T2] Record the correction loop report",
+    "bf12abb AI-SDLC Backend Agent: [T2] Record the patch proposal and report",
+    "359af42 AI-SDLC Backend Agent: [T2] Integrate pypdf as the PDF extraction library, removing native stream..."
+  ],
+  "notes": "Good: real pypdf, fallback removed, separate parse_file/parse_text, real two-column PDF made with reportlab inside the test. Please fix: 1) Criterion 1 is overstated: benchmark_extraction only times pypdf on two generated PDFs; no other library or extraction mode is compared and no quality is measured. Either add a real comparison (pypdf extraction_mode plain vs layout) with a measured result checked in a test, or mark the criterion not_addressed with that reason. 2) The two-column test only checks substrings and would pass even if the columns were mixed line by line. Add assertions on reading order (Question 1 before Question 2, Question 3 before Question 4, and no output line that contains text from both columns) and assert layout_detected == \"multi_column\". If pypdf cannot keep the columns apart, mark criterion 2 not_addressed and explain why. 3) parse_bytes treats any non-PDF bytes as text (latin-1 never fails), so UnsupportedFormatError is unreachable. Refuse binary data that is not a PDF and not a known text extension with UnsupportedFormatError, and add a test for it. 4) Remove the unused imports (PdfReadError in parser.py, os in the test).",
+  "tests_may_change": true
+}
