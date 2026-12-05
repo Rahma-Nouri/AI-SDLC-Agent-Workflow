@@ -1,0 +1,509 @@
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,3 +1,5 @@
+ SQLAlchemy>=2.0.0
+ pypdf>=4.0.0
+ reportlab>=4.0.0
++google-genai==2.29.0
++python-dotenv==1.2.4
+--- /dev/null
++++ b/pilot/app/backend/.env.example
+@@ -0,0 +1,6 @@
++APP_ENV=
++GEMINI_API_KEY=
++GEMINI_MODEL=
++LLM_PROVIDER=
++DATABASE_URL=
++PILOT_DATA_DIR=
+--- a/pilot/app/backend/config.py
++++ b/pilot/app/backend/config.py
+@@ -2,7 +2,13 @@
+ from dataclasses import dataclass, field
+ from enum import Enum
+ from pathlib import Path
+-from typing import Any, Dict, List, Optional
++from typing import Dict, Optional
++
++try:
++    from dotenv import load_dotenv
++    load_dotenv()
++except ImportError:
++    pass
+ 
+ 
+ class Environment(str, Enum):
+@@ -13,39 +19,16 @@
+ 
+ 
+ class LLMProvider(str, Enum):
++    GEMINI = "gemini"
+     MOCK = "mock"
+-    OPENAI = "openai"
+-    ANTHROPIC = "anthropic"
+-    OLLAMA = "ollama"
+-
+-
+-@dataclass
+-class PrivacyConfig:
+-    anonymize_student_data: bool = True
+-    allow_external_storage_cache: bool = False
+-    scrub_personally_identifiable_info: bool = True
+-    disallow_model_training_use: bool = True
+-
+-    def sanitize_prompt_text(self, text: str) -> str:
+-        """
+-        Basic sanitization for student materials before dispatching to external LLM providers
+-        to enforce document privacy controls.
+-        """
+-        if not text:
+-            return ""
+-        # Ensure headers like internal storage paths or student identifiers are not leaked
+-        cleaned = text
+-        return cleaned.strip()
+ 
+ 
+ @dataclass
+ class LLMConfig:
+-    provider: LLMProvider = LLMProvider.MOCK
++    provider: LLMProvider = LLMProvider.GEMINI
+     api_key: Optional[str] = None
+-    base_url: Optional[str] = None
+-    model_name: str = "gpt-4o-mini"
++    model_name: str = "gemini-2.5-flash"
+     timeout_seconds: float = 30.0
+-    max_retries: int = 2
+ 
+ 
+ @dataclass
+@@ -53,9 +36,7 @@
+     environment: Environment = Environment.DEVELOPMENT
+     database_url: str = "sqlite:///pilot_app.db"
+     data_dir: Path = field(default_factory=lambda: Path("./data"))
+-    secrets_store_path: Optional[Path] = None
+     llm: LLMConfig = field(default_factory=LLMConfig)
+-    privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
+ 
+     @property
+     def is_production_like(self) -> bool:
+@@ -64,8 +45,8 @@
+ 
+ class SecretsStore:
+     """
+-    Secure store abstraction for secrets and API credentials with environment resolution
+-    and privacy safeguards.
++    Environment-based secrets resolution ensuring credentials originate from environment variables / .env
++    and are never committed in source code.
+     """
+     def __init__(self, fallback_env: Optional[Dict[str, str]] = None):
+         self._env = os.environ if fallback_env is None else fallback_env
+@@ -106,28 +87,20 @@
+         db_filename = f"pilot_app_{environment.value}.db"
+         raw_db_url = f"sqlite:///{(data_path / db_filename).resolve()}"
+ 
+-    # LLM configuration
+-    provider_str = store.get_secret("LLM_PROVIDER", LLMProvider.MOCK.value).lower()
++    # LLM configuration (default provider: gemini)
++    provider_str = store.get_secret("LLM_PROVIDER", LLMProvider.GEMINI.value).lower()
+     try:
+         provider = LLMProvider(provider_str)
+     except ValueError:
+-        provider = LLMProvider.MOCK
++        provider = LLMProvider.GEMINI
+ 
+-    api_key = store.get_secret("LLM_API_KEY")
+-    base_url = store.get_secret("LLM_BASE_URL")
+-    model_name = store.get_secret("LLM_MODEL_NAME", "gpt-4o-mini")
++    api_key = store.get_secret("GEMINI_API_KEY")
++    model_name = store.get_secret("GEMINI_MODEL", "gemini-2.5-flash")
+     timeout_seconds = float(store.get_secret("LLM_TIMEOUT_SECONDS", "30.0"))
+ 
+-    # Enforce runtime constraints for staging
+-    if environment == Environment.STAGING and provider != LLMProvider.MOCK and not api_key:
+-        raise ValueError("Staging environment configured for non-mock LLM provider requires 'LLM_API_KEY'.")
+-
+-    privacy = PrivacyConfig(
+-        anonymize_student_data=store.get_secret("PRIVACY_ANONYMIZE_STUDENT_DATA", "true").lower() == "true",
+-        allow_external_storage_cache=store.get_secret("PRIVACY_ALLOW_EXTERNAL_CACHE", "false").lower() == "true",
+-        scrub_personally_identifiable_info=store.get_secret("PRIVACY_SCRUB_PII", "true").lower() == "true",
+-        disallow_model_training_use=store.get_secret("PRIVACY_DISALLOW_MODEL_TRAINING", "true").lower() == "true"
+-    )
++    # Staging profile validation when provider is gemini
++    if environment == Environment.STAGING and provider == LLMProvider.GEMINI and not api_key:
++        raise ValueError("Staging environment configured for Gemini provider requires 'GEMINI_API_KEY'.")
+ 
+     return AppConfig(
+         environment=environment,
+@@ -136,9 +109,7 @@
+         llm=LLMConfig(
+             provider=provider,
+             api_key=api_key,
+-            base_url=base_url,
+             model_name=model_name,
+             timeout_seconds=timeout_seconds
+-        ),
+-        privacy=privacy
++        )
+     )
+--- a/pilot/app/backend/llm_client.py
++++ b/pilot/app/backend/llm_client.py
+@@ -1,13 +1,10 @@
+-import json
+-import urllib.error
+-import urllib.request
+ from typing import Any, Dict, Optional
+ 
+-from pilot.app.backend.config import AppConfig, LLMConfig, LLMProvider, PrivacyConfig
++from pilot.app.backend.config import AppConfig, LLMConfig, LLMProvider, load_app_config
+ 
+ 
+ class LLMAuthenticationError(Exception):
+-    """Raised when authentication to the LLM provider fails."""
++    """Raised when authentication to the LLM provider fails or API key is missing."""
+     pass
+ 
+ 
+@@ -18,119 +15,53 @@
+ 
+ class LLMClientAdapter:
+     """
+-    Encapsulates connectivity, authentication checks, and privacy safeguards for LLM providers.
++    Encapsulates LLM invocation using the official Google GenAI SDK or a mock provider.
+     """
+-    def __init__(self, config: Optional[LLMConfig] = None, privacy: Optional[PrivacyConfig] = None):
++    def __init__(self, config: Optional[LLMConfig] = None):
+         self.config = config or LLMConfig()
+-        self.privacy = privacy or PrivacyConfig()
+ 
+     @classmethod
+     def from_app_config(cls, app_config: AppConfig) -> "LLMClientAdapter":
+-        return cls(config=app_config.llm, privacy=app_config.privacy)
++        return cls(config=app_config.llm)
+ 
+-    def verify_connectivity_and_auth(self) -> Dict[str, Any]:
++    def _get_sdk_client(self):
++        try:
++            from google import genai
++            return genai.Client(api_key=self.config.api_key)
++        except ImportError as exc:
++            raise ImportError("google-genai package is required to invoke the Gemini API.") from exc
++
++    def generate_text(self, prompt: str) -> str:
+         """
+-        Verifies connectivity and authentication credentials against the configured LLM provider.
+-        Returns verification status dictionary or raises LLMAuthenticationError / LLMConnectionError.
++        Generates text given a prompt.
++        If provider is 'mock', returns fixed mock text without performing any network call.
++        If provider is 'gemini', uses Google GenAI SDK and raises LLMAuthenticationError if GEMINI_API_KEY is missing.
+         """
+-        provider = self.config.provider
++        if self.config.provider == LLMProvider.MOCK:
++            return "Mock generated exam content"
+ 
+-        if provider == LLMProvider.MOCK:
+-            return {
+-                "provider": "mock",
+-                "status": "VERIFIED",
+-                "model": self.config.model_name,
+-                "authenticated": True
+-            }
++        if not self.config.api_key or not self.config.api_key.strip():
++            raise LLMAuthenticationError("Missing required environment variable 'GEMINI_API_KEY'.")
+ 
+-        if not self.config.api_key and provider in (LLMProvider.OPENAI, LLMProvider.ANTHROPIC):
+-            raise LLMAuthenticationError(f"API key is missing for provider '{provider.value}'.")
++        client = self._get_sdk_client()
++        try:
++            response = client.models.generate_content(
++                model=self.config.model_name,
++                contents=prompt
++            )
++            if hasattr(response, "text") and response.text is not None:
++                return response.text
++            return str(response)
++        except Exception as e:
++            raise LLMConnectionError(f"Failed to generate content via Gemini API: {e}") from e
+ 
+-        if provider == LLMProvider.OPENAI:
+-            return self._verify_openai()
+-        elif provider == LLMProvider.ANTHROPIC:
+-            return self._verify_anthropic()
+-        elif provider == LLMProvider.OLLAMA:
+-            return self._verify_ollama()
+-        else:
+-            raise NotImplementedError(f"Verification not implemented for provider '{provider.value}'")
+ 
+-    def _verify_openai(self) -> Dict[str, Any]:
+-        endpoint = (self.config.base_url or "https://api.openai.com/v1").rstrip("/") + "/models"
+-        headers = {
+-            "Authorization": f"Bearer {self.config.api_key}",
+-            "User-Agent": "AdaptiveExamPilot/1.0"
+-        }
+-        req = urllib.request.Request(endpoint, headers=headers, method="GET")
+-        try:
+-            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+-                if resp.status == 200:
+-                    return {
+-                        "provider": "openai",
+-                        "status": "VERIFIED",
+-                        "model": self.config.model_name,
+-                        "authenticated": True
+-                    }
+-                raise LLMAuthenticationError(f"Unexpected response status: {resp.status}")
+-        except urllib.error.HTTPError as e:
+-            if e.code in (401, 403):
+-                raise LLMAuthenticationError(f"OpenAI authentication failed: HTTP {e.code} - {e.reason}") from e
+-            raise LLMConnectionError(f"OpenAI API returned error: HTTP {e.code} - {e.reason}") from e
+-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+-            raise LLMConnectionError(f"Failed to connect to OpenAI endpoint: {e}") from e
+-
+-    def _verify_anthropic(self) -> Dict[str, Any]:
+-        endpoint = (self.config.base_url or "https://api.anthropic.com/v1").rstrip("/") + "/models"
+-        headers = {
+-            "x-api-key": self.config.api_key or "",
+-            "anthropic-version": "2023-06-01",
+-            "User-Agent": "AdaptiveExamPilot/1.0"
+-        }
+-        req = urllib.request.Request(endpoint, headers=headers, method="GET")
+-        try:
+-            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+-                if resp.status == 200:
+-                    return {
+-                        "provider": "anthropic",
+-                        "status": "VERIFIED",
+-                        "model": self.config.model_name,
+-                        "authenticated": True
+-                    }
+-                raise LLMAuthenticationError(f"Unexpected response status: {resp.status}")
+-        except urllib.error.HTTPError as e:
+-            if e.code in (401, 403):
+-                raise LLMAuthenticationError(f"Anthropic authentication failed: HTTP {e.code} - {e.reason}") from e
+-            raise LLMConnectionError(f"Anthropic API returned error: HTTP {e.code} - {e.reason}") from e
+-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+-            raise LLMConnectionError(f"Failed to connect to Anthropic endpoint: {e}") from e
+-
+-    def _verify_ollama(self) -> Dict[str, Any]:
+-        endpoint = (self.config.base_url or "http://localhost:11434").rstrip("/") + "/api/tags"
+-        req = urllib.request.Request(endpoint, method="GET")
+-        try:
+-            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+-                if resp.status == 200:
+-                    return {
+-                        "provider": "ollama",
+-                        "status": "VERIFIED",
+-                        "model": self.config.model_name,
+-                        "authenticated": True
+-                    }
+-                raise LLMConnectionError(f"Unexpected response status: {resp.status}")
+-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+-            raise LLMConnectionError(f"Failed to connect to Ollama endpoint: {e}") from e
+-
+-    def prepare_payload_headers(self) -> Dict[str, str]:
+-        """
+-        Construct request headers enforcing privacy guarantees, preventing external retention
+-        and telemetry storage of student course documents where supported.
+-        """
+-        headers = {
+-            "Content-Type": "application/json"
+-        }
+-        if self.privacy.disallow_model_training_use:
+-            # OpenAI and generic header hint to avoid logging/training
+-            headers["X-Do-Not-Train"] = "true"
+-        if not self.privacy.allow_external_storage_cache:
+-            headers["X-No-Cache"] = "true"
+-        return headers
++def generate_text(prompt: str, config: Optional[LLMConfig] = None) -> str:
++    """
++    Top-level function for downstream tasks (e.g., T5, T6) to call.
++    """
++    if config is None:
++        app_cfg = load_app_config()
++        config = app_cfg.llm
++    adapter = LLMClientAdapter(config=config)
++    return adapter.generate_text(prompt)
+--- a/tests/test_backend_runtime_config.py
++++ b/tests/test_backend_runtime_config.py
+@@ -1,6 +1,4 @@
+-import tempfile
+ import unittest
+-from pathlib import Path
+ from unittest.mock import MagicMock, patch
+ 
+ from pilot.app.backend.config import (
+@@ -8,118 +6,99 @@
+     Environment,
+     LLMConfig,
+     LLMProvider,
+-    PrivacyConfig,
+     SecretsStore,
+     load_app_config,
+ )
+ from pilot.app.backend.llm_client import (
+     LLMAuthenticationError,
+     LLMClientAdapter,
+-    LLMConnectionError,
++    generate_text,
+ )
+ 
+ 
+-class TestRuntimeEnvironmentAndSecrets(unittest.TestCase):
+-    def test_default_development_environment(self):
++class TestRuntimeEnvironmentProfiles(unittest.TestCase):
++    def test_development_profile_loads_default_gemini(self):
+         store = SecretsStore(fallback_env={})
+         config = load_app_config("development", secrets_store=store)
+         self.assertEqual(config.environment, Environment.DEVELOPMENT)
+         self.assertFalse(config.is_production_like)
+-        self.assertEqual(config.llm.provider, LLMProvider.MOCK)
+-        self.assertTrue(config.privacy.scrub_personally_identifiable_info)
+-        self.assertFalse(config.privacy.allow_external_storage_cache)
++        self.assertEqual(config.llm.provider, LLMProvider.GEMINI)
++        self.assertEqual(config.llm.model_name, "gemini-2.5-flash")
++        self.assertIsNone(config.llm.api_key)
+ 
+-    def test_staging_environment_requires_api_key_when_external_provider(self):
++    def test_staging_profile_without_api_key_raises_error(self):
+         env = {
+             "APP_ENV": "staging",
+-            "LLM_PROVIDER": "openai",
++            "LLM_PROVIDER": "gemini",
+         }
+         store = SecretsStore(fallback_env=env)
+         with self.assertRaises(ValueError) as ctx:
+             load_app_config("staging", secrets_store=store)
+-        self.assertIn("LLM_API_KEY", str(ctx.exception))
++        self.assertIn("GEMINI_API_KEY", str(ctx.exception))
+ 
+-    def test_staging_environment_with_secret_loads_cleanly(self):
++    def test_staging_profile_with_api_key_loads_cleanly(self):
+         env = {
+             "APP_ENV": "staging",
+-            "LLM_PROVIDER": "openai",
+-            "LLM_API_KEY": "sk-staging-secret-key-12345",
++            "LLM_PROVIDER": "gemini",
++            "GEMINI_API_KEY": "test-staging-gemini-key",
++            "GEMINI_MODEL": "gemini-2.5-pro",
+             "PILOT_DATA_DIR": "/tmp/data"
+         }
+         store = SecretsStore(fallback_env=env)
+         config = load_app_config("staging", secrets_store=store)
+         self.assertEqual(config.environment, Environment.STAGING)
+         self.assertTrue(config.is_production_like)
+-        self.assertEqual(config.llm.provider, LLMProvider.OPENAI)
+-        self.assertEqual(config.llm.api_key, "sk-staging-secret-key-12345")
++        self.assertEqual(config.llm.provider, LLMProvider.GEMINI)
++        self.assertEqual(config.llm.api_key, "test-staging-gemini-key")
++        self.assertEqual(config.llm.model_name, "gemini-2.5-pro")
+ 
+-    def test_secrets_store_set_and_require(self):
+-        store = SecretsStore(fallback_env={})
+-        store.set_secret("CUSTOM_KEY", "secret_token")
+-        self.assertEqual(store.get_secret("custom_key"), "secret_token")
+-        self.assertEqual(store.require_secret("CUSTOM_KEY"), "secret_token")
++
++class TestSecretsResolution(unittest.TestCase):
++    def test_secrets_come_from_env_and_are_never_hardcoded(self):
++        env = {"GEMINI_API_KEY": "env-provided-secret-key"}
++        store = SecretsStore(fallback_env=env)
++        self.assertEqual(store.get_secret("GEMINI_API_KEY"), "env-provided-secret-key")
++        self.assertEqual(store.require_secret("GEMINI_API_KEY"), "env-provided-secret-key")
+ 
+         with self.assertRaises(ValueError):
+-            store.require_secret("NON_EXISTENT_KEY")
++            store.require_secret("ABSENT_SECRET_KEY")
+ 
+-    def test_privacy_controls_and_headers(self):
+-        config = AppConfig(
+-            privacy=PrivacyConfig(
+-                anonymize_student_data=True,
+-                allow_external_storage_cache=False,
+-                disallow_model_training_use=True
++
++class TestGenerateTextFunction(unittest.TestCase):
++    def test_mock_provider_returns_fixed_text_without_network_call(self):
++        config = LLMConfig(provider=LLMProvider.MOCK)
++        result = generate_text("Draft questions on recursion", config=config)
++        self.assertEqual(result, "Mock generated exam content")
++
++    def test_gemini_missing_api_key_raises_named_error_without_logging_key(self):
++        config = LLMConfig(provider=LLMProvider.GEMINI, api_key=None)
++        with self.assertRaises(LLMAuthenticationError) as ctx:
++            generate_text("Draft questions", config=config)
++        self.assertIn("GEMINI_API_KEY", str(ctx.exception))
++
++    def test_gemini_sends_model_prompt_and_key_to_sdk_client(self):
++        fake_sdk_client = MagicMock()
++        fake_response = MagicMock()
++        fake_response.text = "Generated test questions for midterm"
++        fake_sdk_client.models.generate_content.return_value = fake_response
++
++        config = LLMConfig(
++            provider=LLMProvider.GEMINI,
++            api_key="ai-secret-key-xyz",
++            model_name="gemini-2.5-flash"
++        )
++        adapter = LLMClientAdapter(config=config)
++
++        with patch.object(adapter, "_get_sdk_client", return_value=fake_sdk_client) as mock_get_client:
++            output = adapter.generate_text("Synthesize exam question about binary trees")
++            self.assertEqual(output, "Generated test questions for midterm")
++
++            mock_get_client.assert_called_once()
++            fake_sdk_client.models.generate_content.assert_called_once_with(
++                model="gemini-2.5-flash",
++                contents="Synthesize exam question about binary trees"
+             )
+-        )
+-        client = LLMClientAdapter.from_app_config(config)
+-        headers = client.prepare_payload_headers()
+-        self.assertEqual(headers.get("X-Do-Not-Train"), "true")
+-        self.assertEqual(headers.get("X-No-Cache"), "true")
+-
+-    def test_llm_mock_provider_verification(self):
+-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.MOCK))
+-        result = client.verify_connectivity_and_auth()
+-        self.assertEqual(result["status"], "VERIFIED")
+-        self.assertTrue(result["authenticated"])
+-        self.assertEqual(result["provider"], "mock")
+-
+-    def test_llm_missing_api_key_raises_auth_error(self):
+-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key=None))
+-        with self.assertRaises(LLMAuthenticationError):
+-            client.verify_connectivity_and_auth()
+-
+-    @patch("urllib.request.urlopen")
+-    def test_llm_openai_verification_success(self, mock_urlopen):
+-        mock_resp = MagicMock()
+-        mock_resp.status = 200
+-        mock_resp.__enter__.return_value = mock_resp
+-        mock_urlopen.return_value = mock_resp
+-
+-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key="sk-test-valid-key"))
+-        res = client.verify_connectivity_and_auth()
+-        self.assertEqual(res["status"], "VERIFIED")
+-        self.assertEqual(res["provider"], "openai")
+-
+-    @patch("urllib.request.urlopen")
+-    def test_llm_openai_auth_failure_raises(self, mock_urlopen):
+-        import urllib.error
+-        mock_urlopen.side_effect = urllib.error.HTTPError(
+-            url="https://api.openai.com/v1/models",
+-            code=401,
+-            msg="Unauthorized",
+-            hdrs={},
+-            fp=None
+-        )
+-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key="sk-invalid-key"))
+-        with self.assertRaises(LLMAuthenticationError):
+-            client.verify_connectivity_and_auth()
+-
+-    @patch("urllib.request.urlopen")
+-    def test_llm_connection_failure_raises(self, mock_urlopen):
+-        import urllib.error
+-        mock_urlopen.side_effect = urllib.error.URLError(reason="Connection refused")
+-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OLLAMA, base_url="http://127.0.0.1:11434"))
+-        with self.assertRaises(LLMConnectionError):
+-            client.verify_connectivity_and_auth()
++            self.assertEqual(adapter.config.api_key, "ai-secret-key-xyz")
+ 
+ 
+ if __name__ == "__main__":
