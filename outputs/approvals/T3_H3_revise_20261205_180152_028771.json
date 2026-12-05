@@ -1,0 +1,16 @@
+{
+  "gate": "H3",
+  "task_id": "T3",
+  "branch": "agent/T3-attempt-1",
+  "decision": "revise",
+  "decided_at": "2026-12-05T18:01:36",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "7ae4186 AI-SDLC Backend Agent: [T3] Record the correction loop report",
+    "535f864 AI-SDLC Backend Agent: [T3] Record the patch proposal and report",
+    "a238617 AI-SDLC Backend Agent: [T3] Configure runtime environments (development and staging), implement..."
+  ],
+  "notes": "The pilot app must use Gemini (Google), the same provider the project already uses; the approved context did not say this, so this is new information. Please change T3: 1) Support only two providers: \"gemini\" (default) and \"mock\" (for tests). Remove OpenAI, Anthropic and Ollama. 2) Use the official Google GenAI SDK: add google-genai==2.29.0 and python-dotenv==1.2.4 to requirements.txt. Read the key from GEMINI_API_KEY and the model name from GEMINI_MODEL (default \"gemini-2.5-flash\"); load .env for local development and add a committed .env.example with empty values only. Importing must never crash when the key is missing. 3) Add one simple function that later tasks T5 and T6 will call: generate_text(prompt: str) -> str. With provider \"mock\" it returns a fixed text without any network call; with \"gemini\" but no key it raises a clear error that names GEMINI_API_KEY (never print or log the key). 4) Tests must check what is really sent to the SDK (model name, prompt, that the key from GEMINI_API_KEY is used) with a fake SDK client, and the missing-key error. No real network call in tests. 5) Remove misleading code: sanitize_prompt_text (it only strips spaces), the made-up X-Do-Not-Train / X-No-Cache headers, and the word \"encrypted\". 6) Honest criteria: criterion 1 = development and staging settings profiles load (say \"settings profiles\", not \"operational servers\"); criterion 2 = keys come from environment variables / .env and are never in code (say this, not \"secure store\"); criterion 3: a real Gemini call is not done in tests, so mark it not_addressed with that reason and list it in unresolved_issues. Mark a criterion addressed only if a named test proves it.",
+  "tests_may_change": true
+}
