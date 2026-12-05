@@ -285,6 +285,15 @@ def test_gitignore_may_only_gain_the_allowed_lines(tmp_path, approve_h2, content
     assert outcome is None and branches(repo) == ""
 
 
+def test_frontend_may_still_not_add_backend_lines(tmp_path, approve_h2):
+    # I19: the check is shared, but each agent keeps its own allowed lines.
+    repo = make_frontend_repo(tmp_path)
+
+    outcome, _ = run_patch(repo, agent=frontend_agent(model_answer({".gitignore": "__pycache__/\n.venv/\nuploads/\n"})))
+
+    assert outcome is None and branches(repo) == ""
+
+
 @pytest.mark.parametrize("task_id", ["T1", "T14", "T99"])
 def test_non_ui_task_is_refused(tmp_path, capsys, task_id):
     repo = make_frontend_repo(tmp_path)

@@ -16,12 +16,20 @@ from agents.agent_contracts import (
     ChangedFile,
 )
 
+# The pilot's root .gitignore. The human never edits pilot files, so the agents
+# may add their own ignore lines there (see _validate_gitignore).
+GITIGNORE = ".gitignore"
+
 
 class BackendDeveloperAgent:
     """Propose a scoped backend code patch for human review and application."""
 
     BACKEND_ROOT = PurePosixPath("pilot/app/backend")
     MAX_API_ATTEMPTS = 3
+
+    # I19 (#95): the only lines this agent may ADD to the root .gitignore.
+    # T4 could not ignore its data folders, so they would show up in Git.
+    ALLOWED_GITIGNORE_LINES = {"pilot_data/", "uploads/"}
 
     CONTEXT_FIELD_LIMITS = {
         "readme": 3000,
@@ -170,6 +178,7 @@ class BackendDeveloperAgent:
             )
 
         self._validate_changed_file_paths(model_response.proposed_files)
+        self._validate_gitignore(model_response.proposed_files, project_context["existing_files"])
         self._validate_text_files(model_response.proposed_files)
         self._validate_python_syntax(model_response.proposed_files)
 
@@ -256,6 +265,7 @@ Rules:
 - Propose changes only for files that need to change.
 - Use only paths under pilot/app/backend/, the root requirements.txt,
   or top-level tests named tests/test_backend_*.py.
+- The only other allowed file is the root {GITIGNORE}, and only to add the lines pilot_data/ and uploads/. Keep its existing lines.
 - Do not include absolute paths or paths containing "..".
 - Propose text files only, never binary files (PDF, images, Office documents, archives). If a test needs such a file, the test code must create it at runtime, for example in a temporary folder.
 - Follow only the delegated task and its acceptance criteria.
@@ -326,6 +336,7 @@ Orchestrator instructions:
 
             is_backend_file = path_obj.is_relative_to(cls.BACKEND_ROOT)
             is_requirements_file = path_obj.as_posix() == "requirements.txt"
+            is_gitignore = path_obj.as_posix() == GITIGNORE  # I19: the baseline for its allowed lines
             is_backend_test = (
                 len(path_obj.parts) == 2
                 and path_obj.parts[0] == "tests"
@@ -336,6 +347,7 @@ Orchestrator instructions:
             if not (
                 is_backend_file
                 or is_requirements_file
+                or is_gitignore
                 or is_backend_test
             ):
                 raise ValueError(
@@ -483,6 +495,7 @@ Orchestrator instructions:
 
             is_backend_file = path.is_relative_to(cls.BACKEND_ROOT)
             is_requirements_file = path.as_posix() == "requirements.txt"
+            is_gitignore = path.as_posix() == GITIGNORE  # its lines are checked in _validate_gitignore
             is_backend_test = (
                 len(path.parts) == 2
                 and path.parts[0] == "tests"
@@ -493,12 +506,35 @@ Orchestrator instructions:
             if not (
                 is_backend_file
                 or is_requirements_file
+                or is_gitignore
                 or is_backend_test
             ):
                 raise ValueError(
                     "Backend changes must stay under pilot/app/backend/, "
-                    "use the root requirements.txt, or use a top-level "
+                    "use the root requirements.txt or .gitignore, or use a top-level "
                     f"tests/test_backend_*.py file; got {changed_file.path}"
+                )
+
+    @classmethod
+    def _validate_gitignore(cls, proposed_files, existing_files):
+        """.gitignore may only gain this agent's allowed lines; nothing may be removed.
+
+        Shared by the Backend and Frontend Agents; each has its own ALLOWED_GITIGNORE_LINES.
+        """
+        for proposed_file in proposed_files:
+            if proposed_file.path != GITIGNORE:
+                continue
+
+            old_lines = {line.strip() for line in existing_files.get(GITIGNORE, "").splitlines() if line.strip()}
+            new_lines = {line.strip() for line in proposed_file.content.splitlines() if line.strip()}
+
+            if old_lines - new_lines:
+                raise ValueError(f"{GITIGNORE} must keep its lines; removed: {sorted(old_lines - new_lines)}")
+
+            if new_lines - old_lines - cls.ALLOWED_GITIGNORE_LINES:
+                raise ValueError(
+                    f"{GITIGNORE} may only add {sorted(cls.ALLOWED_GITIGNORE_LINES)}; "
+                    f"got: {sorted(new_lines - old_lines - cls.ALLOWED_GITIGNORE_LINES)}"
                 )
 
     @classmethod

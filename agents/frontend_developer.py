@@ -26,7 +26,7 @@ from agents.agent_contracts import (
     FrontendDeveloperResult,
     UiStackProposal,
 )
-from agents.backend_developer import BackendDeveloperAgent
+from agents.backend_developer import GITIGNORE, BackendDeveloperAgent
 
 # The tasks with UI work, and the API endpoints each one needs. From the P2.2
 # inventory; the endpoints are named exactly as in the architecture (4.2).
@@ -49,7 +49,7 @@ UI_TASKS = {
     "T16": ["GET /api/v1/diagnostics/readiness"],
 }
 
-GITIGNORE = ".gitignore"
+# GITIGNORE comes from backend_developer (I19: one shared .gitignore check).
 ALLOWED_GITIGNORE_LINES = {"node_modules/", "dist/"}
 
 # Generated folders: never written by the agent, never read into its context.
@@ -142,6 +142,9 @@ class FrontendDeveloperAgent(BackendDeveloperAgent):
     # needs more room than a backend patch.
     MAX_OUTPUT_TOKENS = 32768
     MAX_EXISTING_FILE_CHARS = 30000
+
+    # Its own allowed .gitignore lines; the check itself is the Backend Agent's _validate_gitignore.
+    ALLOWED_GITIGNORE_LINES = ALLOWED_GITIGNORE_LINES
 
     def create_patch(self, work_package):
         """Generate a locally-built, human-reviewable patch (1 Gemini request)."""
@@ -365,22 +368,3 @@ Orchestrator instructions:
 
             if not isinstance(data, dict):
                 raise ValueError(f"{proposed_file.path} must be a JSON object.")
-
-    @staticmethod
-    def _validate_gitignore(proposed_files, existing_files):
-        """.gitignore may only gain the two allowed lines; nothing may be removed."""
-        for proposed_file in proposed_files:
-            if proposed_file.path != GITIGNORE:
-                continue
-
-            old_lines = {line.strip() for line in existing_files.get(GITIGNORE, "").splitlines() if line.strip()}
-            new_lines = {line.strip() for line in proposed_file.content.splitlines() if line.strip()}
-
-            if old_lines - new_lines:
-                raise ValueError(f"{GITIGNORE} must keep its lines; removed: {sorted(old_lines - new_lines)}")
-
-            if new_lines - old_lines - ALLOWED_GITIGNORE_LINES:
-                raise ValueError(
-                    f"{GITIGNORE} may only add {sorted(ALLOWED_GITIGNORE_LINES)}; "
-                    f"got: {sorted(new_lines - old_lines - ALLOWED_GITIGNORE_LINES)}"
-                )
