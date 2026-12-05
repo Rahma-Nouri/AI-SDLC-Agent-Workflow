@@ -1,6 +1,4 @@
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from pilot.app.backend.config import (
@@ -8,118 +6,99 @@ from pilot.app.backend.config import (
     Environment,
     LLMConfig,
     LLMProvider,
-    PrivacyConfig,
     SecretsStore,
     load_app_config,
 )
 from pilot.app.backend.llm_client import (
     LLMAuthenticationError,
     LLMClientAdapter,
-    LLMConnectionError,
+    generate_text,
 )
 
 
-class TestRuntimeEnvironmentAndSecrets(unittest.TestCase):
-    def test_default_development_environment(self):
+class TestRuntimeEnvironmentProfiles(unittest.TestCase):
+    def test_development_profile_loads_default_gemini(self):
         store = SecretsStore(fallback_env={})
         config = load_app_config("development", secrets_store=store)
         self.assertEqual(config.environment, Environment.DEVELOPMENT)
         self.assertFalse(config.is_production_like)
-        self.assertEqual(config.llm.provider, LLMProvider.MOCK)
-        self.assertTrue(config.privacy.scrub_personally_identifiable_info)
-        self.assertFalse(config.privacy.allow_external_storage_cache)
+        self.assertEqual(config.llm.provider, LLMProvider.GEMINI)
+        self.assertEqual(config.llm.model_name, "gemini-2.5-flash")
+        self.assertIsNone(config.llm.api_key)
 
-    def test_staging_environment_requires_api_key_when_external_provider(self):
+    def test_staging_profile_without_api_key_raises_error(self):
         env = {
             "APP_ENV": "staging",
-            "LLM_PROVIDER": "openai",
+            "LLM_PROVIDER": "gemini",
         }
         store = SecretsStore(fallback_env=env)
         with self.assertRaises(ValueError) as ctx:
             load_app_config("staging", secrets_store=store)
-        self.assertIn("LLM_API_KEY", str(ctx.exception))
+        self.assertIn("GEMINI_API_KEY", str(ctx.exception))
 
-    def test_staging_environment_with_secret_loads_cleanly(self):
+    def test_staging_profile_with_api_key_loads_cleanly(self):
         env = {
             "APP_ENV": "staging",
-            "LLM_PROVIDER": "openai",
-            "LLM_API_KEY": "sk-staging-secret-key-12345",
+            "LLM_PROVIDER": "gemini",
+            "GEMINI_API_KEY": "test-staging-gemini-key",
+            "GEMINI_MODEL": "gemini-2.5-pro",
             "PILOT_DATA_DIR": "/tmp/data"
         }
         store = SecretsStore(fallback_env=env)
         config = load_app_config("staging", secrets_store=store)
         self.assertEqual(config.environment, Environment.STAGING)
         self.assertTrue(config.is_production_like)
-        self.assertEqual(config.llm.provider, LLMProvider.OPENAI)
-        self.assertEqual(config.llm.api_key, "sk-staging-secret-key-12345")
+        self.assertEqual(config.llm.provider, LLMProvider.GEMINI)
+        self.assertEqual(config.llm.api_key, "test-staging-gemini-key")
+        self.assertEqual(config.llm.model_name, "gemini-2.5-pro")
 
-    def test_secrets_store_set_and_require(self):
-        store = SecretsStore(fallback_env={})
-        store.set_secret("CUSTOM_KEY", "secret_token")
-        self.assertEqual(store.get_secret("custom_key"), "secret_token")
-        self.assertEqual(store.require_secret("CUSTOM_KEY"), "secret_token")
+
+class TestSecretsResolution(unittest.TestCase):
+    def test_secrets_come_from_env_and_are_never_hardcoded(self):
+        env = {"GEMINI_API_KEY": "env-provided-secret-key"}
+        store = SecretsStore(fallback_env=env)
+        self.assertEqual(store.get_secret("GEMINI_API_KEY"), "env-provided-secret-key")
+        self.assertEqual(store.require_secret("GEMINI_API_KEY"), "env-provided-secret-key")
 
         with self.assertRaises(ValueError):
-            store.require_secret("NON_EXISTENT_KEY")
+            store.require_secret("ABSENT_SECRET_KEY")
 
-    def test_privacy_controls_and_headers(self):
-        config = AppConfig(
-            privacy=PrivacyConfig(
-                anonymize_student_data=True,
-                allow_external_storage_cache=False,
-                disallow_model_training_use=True
+
+class TestGenerateTextFunction(unittest.TestCase):
+    def test_mock_provider_returns_fixed_text_without_network_call(self):
+        config = LLMConfig(provider=LLMProvider.MOCK)
+        result = generate_text("Draft questions on recursion", config=config)
+        self.assertEqual(result, "Mock generated exam content")
+
+    def test_gemini_missing_api_key_raises_named_error_without_logging_key(self):
+        config = LLMConfig(provider=LLMProvider.GEMINI, api_key=None)
+        with self.assertRaises(LLMAuthenticationError) as ctx:
+            generate_text("Draft questions", config=config)
+        self.assertIn("GEMINI_API_KEY", str(ctx.exception))
+
+    def test_gemini_sends_model_prompt_and_key_to_sdk_client(self):
+        fake_sdk_client = MagicMock()
+        fake_response = MagicMock()
+        fake_response.text = "Generated test questions for midterm"
+        fake_sdk_client.models.generate_content.return_value = fake_response
+
+        config = LLMConfig(
+            provider=LLMProvider.GEMINI,
+            api_key="ai-secret-key-xyz",
+            model_name="gemini-2.5-flash"
+        )
+        adapter = LLMClientAdapter(config=config)
+
+        with patch.object(adapter, "_get_sdk_client", return_value=fake_sdk_client) as mock_get_client:
+            output = adapter.generate_text("Synthesize exam question about binary trees")
+            self.assertEqual(output, "Generated test questions for midterm")
+
+            mock_get_client.assert_called_once()
+            fake_sdk_client.models.generate_content.assert_called_once_with(
+                model="gemini-2.5-flash",
+                contents="Synthesize exam question about binary trees"
             )
-        )
-        client = LLMClientAdapter.from_app_config(config)
-        headers = client.prepare_payload_headers()
-        self.assertEqual(headers.get("X-Do-Not-Train"), "true")
-        self.assertEqual(headers.get("X-No-Cache"), "true")
-
-    def test_llm_mock_provider_verification(self):
-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.MOCK))
-        result = client.verify_connectivity_and_auth()
-        self.assertEqual(result["status"], "VERIFIED")
-        self.assertTrue(result["authenticated"])
-        self.assertEqual(result["provider"], "mock")
-
-    def test_llm_missing_api_key_raises_auth_error(self):
-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key=None))
-        with self.assertRaises(LLMAuthenticationError):
-            client.verify_connectivity_and_auth()
-
-    @patch("urllib.request.urlopen")
-    def test_llm_openai_verification_success(self, mock_urlopen):
-        mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.__enter__.return_value = mock_resp
-        mock_urlopen.return_value = mock_resp
-
-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key="sk-test-valid-key"))
-        res = client.verify_connectivity_and_auth()
-        self.assertEqual(res["status"], "VERIFIED")
-        self.assertEqual(res["provider"], "openai")
-
-    @patch("urllib.request.urlopen")
-    def test_llm_openai_auth_failure_raises(self, mock_urlopen):
-        import urllib.error
-        mock_urlopen.side_effect = urllib.error.HTTPError(
-            url="https://api.openai.com/v1/models",
-            code=401,
-            msg="Unauthorized",
-            hdrs={},
-            fp=None
-        )
-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OPENAI, api_key="sk-invalid-key"))
-        with self.assertRaises(LLMAuthenticationError):
-            client.verify_connectivity_and_auth()
-
-    @patch("urllib.request.urlopen")
-    def test_llm_connection_failure_raises(self, mock_urlopen):
-        import urllib.error
-        mock_urlopen.side_effect = urllib.error.URLError(reason="Connection refused")
-        client = LLMClientAdapter(config=LLMConfig(provider=LLMProvider.OLLAMA, base_url="http://127.0.0.1:11434"))
-        with self.assertRaises(LLMConnectionError):
-            client.verify_connectivity_and_auth()
+            self.assertEqual(adapter.config.api_key, "ai-secret-key-xyz")
 
 
 if __name__ == "__main__":

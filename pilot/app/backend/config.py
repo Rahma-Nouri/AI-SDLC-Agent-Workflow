@@ -2,7 +2,13 @@ import os
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Dict, Optional
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 
 class Environment(str, Enum):
@@ -13,39 +19,16 @@ class Environment(str, Enum):
 
 
 class LLMProvider(str, Enum):
+    GEMINI = "gemini"
     MOCK = "mock"
-    OPENAI = "openai"
-    ANTHROPIC = "anthropic"
-    OLLAMA = "ollama"
-
-
-@dataclass
-class PrivacyConfig:
-    anonymize_student_data: bool = True
-    allow_external_storage_cache: bool = False
-    scrub_personally_identifiable_info: bool = True
-    disallow_model_training_use: bool = True
-
-    def sanitize_prompt_text(self, text: str) -> str:
-        """
-        Basic sanitization for student materials before dispatching to external LLM providers
-        to enforce document privacy controls.
-        """
-        if not text:
-            return ""
-        # Ensure headers like internal storage paths or student identifiers are not leaked
-        cleaned = text
-        return cleaned.strip()
 
 
 @dataclass
 class LLMConfig:
-    provider: LLMProvider = LLMProvider.MOCK
+    provider: LLMProvider = LLMProvider.GEMINI
     api_key: Optional[str] = None
-    base_url: Optional[str] = None
-    model_name: str = "gpt-4o-mini"
+    model_name: str = "gemini-2.5-flash"
     timeout_seconds: float = 30.0
-    max_retries: int = 2
 
 
 @dataclass
@@ -53,9 +36,7 @@ class AppConfig:
     environment: Environment = Environment.DEVELOPMENT
     database_url: str = "sqlite:///pilot_app.db"
     data_dir: Path = field(default_factory=lambda: Path("./data"))
-    secrets_store_path: Optional[Path] = None
     llm: LLMConfig = field(default_factory=LLMConfig)
-    privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
 
     @property
     def is_production_like(self) -> bool:
@@ -64,8 +45,8 @@ class AppConfig:
 
 class SecretsStore:
     """
-    Secure store abstraction for secrets and API credentials with environment resolution
-    and privacy safeguards.
+    Environment-based secrets resolution ensuring credentials originate from environment variables / .env
+    and are never committed in source code.
     """
     def __init__(self, fallback_env: Optional[Dict[str, str]] = None):
         self._env = os.environ if fallback_env is None else fallback_env
@@ -106,28 +87,20 @@ def load_app_config(env_name: Optional[str] = None, secrets_store: Optional[Secr
         db_filename = f"pilot_app_{environment.value}.db"
         raw_db_url = f"sqlite:///{(data_path / db_filename).resolve()}"
 
-    # LLM configuration
-    provider_str = store.get_secret("LLM_PROVIDER", LLMProvider.MOCK.value).lower()
+    # LLM configuration (default provider: gemini)
+    provider_str = store.get_secret("LLM_PROVIDER", LLMProvider.GEMINI.value).lower()
     try:
         provider = LLMProvider(provider_str)
     except ValueError:
-        provider = LLMProvider.MOCK
+        provider = LLMProvider.GEMINI
 
-    api_key = store.get_secret("LLM_API_KEY")
-    base_url = store.get_secret("LLM_BASE_URL")
-    model_name = store.get_secret("LLM_MODEL_NAME", "gpt-4o-mini")
+    api_key = store.get_secret("GEMINI_API_KEY")
+    model_name = store.get_secret("GEMINI_MODEL", "gemini-2.5-flash")
     timeout_seconds = float(store.get_secret("LLM_TIMEOUT_SECONDS", "30.0"))
 
-    # Enforce runtime constraints for staging
-    if environment == Environment.STAGING and provider != LLMProvider.MOCK and not api_key:
-        raise ValueError("Staging environment configured for non-mock LLM provider requires 'LLM_API_KEY'.")
-
-    privacy = PrivacyConfig(
-        anonymize_student_data=store.get_secret("PRIVACY_ANONYMIZE_STUDENT_DATA", "true").lower() == "true",
-        allow_external_storage_cache=store.get_secret("PRIVACY_ALLOW_EXTERNAL_CACHE", "false").lower() == "true",
-        scrub_personally_identifiable_info=store.get_secret("PRIVACY_SCRUB_PII", "true").lower() == "true",
-        disallow_model_training_use=store.get_secret("PRIVACY_DISALLOW_MODEL_TRAINING", "true").lower() == "true"
-    )
+    # Staging profile validation when provider is gemini
+    if environment == Environment.STAGING and provider == LLMProvider.GEMINI and not api_key:
+        raise ValueError("Staging environment configured for Gemini provider requires 'GEMINI_API_KEY'.")
 
     return AppConfig(
         environment=environment,
@@ -136,9 +109,7 @@ def load_app_config(env_name: Optional[str] = None, secrets_store: Optional[Secr
         llm=LLMConfig(
             provider=provider,
             api_key=api_key,
-            base_url=base_url,
             model_name=model_name,
             timeout_seconds=timeout_seconds
-        ),
-        privacy=privacy
+        )
     )
