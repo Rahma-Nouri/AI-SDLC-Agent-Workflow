@@ -1,0 +1,102 @@
+--- a/pilot/app/backend/analysis.py
++++ b/pilot/app/backend/analysis.py
+@@ -27,13 +27,15 @@
+     @model_validator(mode="after")
+     def validate_blueprint(self) -> "BlueprintAnalysis":
+         total_share = sum(t.share for t in self.topics)
+-        if not (0.90 <= total_share <= 1.10):
++        # 1.0 +/- 0.1 with an extra 1e-9 float tolerance to ensure sums like 0.6 + 0.3 (0.9) are accepted
++        if not ((0.90 - 1e-9) <= total_share <= (1.10 + 1e-9)):
+             raise ValueError(f"Topic shares must sum to 1.0 within +/- 0.1. Current sum: {total_share:.4f}")
+ 
+-        topic_names = {t.name for t in self.topics}
++        normalized_topics = {t.name.strip().lower() for t in self.topics}
+         for q in self.questions:
+-            if q.topic not in topic_names:
+-                raise ValueError(f"Question topic '{q.topic}' is not in the declared topics list: {sorted(topic_names)}")
++            if q.topic.strip().lower() not in normalized_topics:
++                declared_names = sorted({t.name for t in self.topics})
++                raise ValueError(f"Question topic '{q.topic}' is not in the declared topics list: {declared_names}")
+         return self
+ 
+ 
+--- a/tests/test_backend_decomposition.py
++++ b/tests/test_backend_decomposition.py
+@@ -307,6 +307,77 @@
+         resp = self.client.get("/api/v1/blueprints/non-existent-blueprint-id")
+         self.assertEqual(resp.status_code, 404)
+ 
++    def test_topic_matching_case_and_whitespace_accepted(self):
++        doc_id = self._create_test_document(status="PARSED")
++        valid_json = json.dumps({
++            "topics": [{"name": "Sorting", "share": 1.0}],
++            "question_types": ["MULTIPLE_CHOICE"],
++            "questions": [{
++                "summary": "Merge sort test",
++                "topic": "sorting ",
++                "question_type": "MULTIPLE_CHOICE",
++                "difficulty": "basic"
++            }],
++            "format_notes": ""
++        })
++        with patch("pilot.app.backend.analysis.generate_text", return_value=valid_json):
++            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
++            self.assertEqual(resp.status_code, 201)
++            payload = resp.json()
++            self.assertEqual(payload["blueprint"]["questions"][0]["topic"], "sorting ")
++
++    def test_really_different_topic_gives_502_and_saves_nothing(self):
++        doc_id = self._create_test_document(status="PARSED")
++        mismatched_json = json.dumps({
++            "topics": [{"name": "Graphs", "share": 1.0}],
++            "question_types": ["MULTIPLE_CHOICE"],
++            "questions": [{
++                "summary": "Sorting complexity",
++                "topic": "Sorting Algorithms",
++                "question_type": "MULTIPLE_CHOICE",
++                "difficulty": "basic"
++            }],
++            "format_notes": ""
++        })
++        with patch("pilot.app.backend.analysis.generate_text", return_value=mismatched_json):
++            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
++            self.assertEqual(resp.status_code, 502)
++
++        session_factory = self.app.state.session_factory
++        with session_factory() as session:
++            count = session.query(ExamBlueprint).filter_by(document_id=doc_id).count()
++            self.assertEqual(count, 0)
++
++    def test_shares_summing_to_0_9_accepted(self):
++        doc_id = self._create_test_document(status="PARSED")
++        shares_0_9_json = json.dumps({
++            "topics": [
++                {"name": "Algebra", "share": 0.6},
++                {"name": "Geometry", "share": 0.3}
++            ],
++            "question_types": ["SHORT_ANSWER"],
++            "questions": [
++                {
++                    "summary": "Solve quadratic",
++                    "topic": "Algebra",
++                    "question_type": "SHORT_ANSWER",
++                    "difficulty": "intermediate"
++                },
++                {
++                    "summary": "Calculate triangle area",
++                    "topic": "Geometry",
++                    "question_type": "SHORT_ANSWER",
++                    "difficulty": "basic"
++                }
++            ],
++            "format_notes": ""
++        })
++        with patch("pilot.app.backend.analysis.generate_text", return_value=shares_0_9_json):
++            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
++            self.assertEqual(resp.status_code, 201)
++            payload = resp.json()
++            self.assertEqual(len(payload["blueprint"]["topics"]), 2)
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

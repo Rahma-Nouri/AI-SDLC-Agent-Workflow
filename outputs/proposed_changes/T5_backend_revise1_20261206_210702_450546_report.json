@@ -1,0 +1,50 @@
+{
+  "task_id": "T5",
+  "summary": "Updated structural decomposition validation to perform case-insensitive and trimmed whitespace matching for question topics against declared topic distributions, and adjusted the topic share sum bounds to include a 1e-9 float tolerance so sums such as 0.6 + 0.3 = 0.9 are accepted cleanly. Added corresponding regression tests for whitespace/case tolerance, distinct topic rejection (HTTP 502), and 0.6 + 0.3 share sums.",
+  "patch": "--- a/pilot/app/backend/analysis.py\n+++ b/pilot/app/backend/analysis.py\n@@ -27,13 +27,15 @@\n     @model_validator(mode=\"after\")\n     def validate_blueprint(self) -> \"BlueprintAnalysis\":\n         total_share = sum(t.share for t in self.topics)\n-        if not (0.90 <= total_share <= 1.10):\n+        # 1.0 +/- 0.1 with an extra 1e-9 float tolerance to ensure sums like 0.6 + 0.3 (0.9) are accepted\n+        if not ((0.90 - 1e-9) <= total_share <= (1.10 + 1e-9)):\n             raise ValueError(f\"Topic shares must sum to 1.0 within +/- 0.1. Current sum: {total_share:.4f}\")\n \n-        topic_names = {t.name for t in self.topics}\n+        normalized_topics = {t.name.strip().lower() for t in self.topics}\n         for q in self.questions:\n-            if q.topic not in topic_names:\n-                raise ValueError(f\"Question topic '{q.topic}' is not in the declared topics list: {sorted(topic_names)}\")\n+            if q.topic.strip().lower() not in normalized_topics:\n+                declared_names = sorted({t.name for t in self.topics})\n+                raise ValueError(f\"Question topic '{q.topic}' is not in the declared topics list: {declared_names}\")\n         return self\n \n \n--- a/tests/test_backend_decomposition.py\n+++ b/tests/test_backend_decomposition.py\n@@ -307,6 +307,77 @@\n         resp = self.client.get(\"/api/v1/blueprints/non-existent-blueprint-id\")\n         self.assertEqual(resp.status_code, 404)\n \n+    def test_topic_matching_case_and_whitespace_accepted(self):\n+        doc_id = self._create_test_document(status=\"PARSED\")\n+        valid_json = json.dumps({\n+            \"topics\": [{\"name\": \"Sorting\", \"share\": 1.0}],\n+            \"question_types\": [\"MULTIPLE_CHOICE\"],\n+            \"questions\": [{\n+                \"summary\": \"Merge sort test\",\n+                \"topic\": \"sorting \",\n+                \"question_type\": \"MULTIPLE_CHOICE\",\n+                \"difficulty\": \"basic\"\n+            }],\n+            \"format_notes\": \"\"\n+        })\n+        with patch(\"pilot.app.backend.analysis.generate_text\", return_value=valid_json):\n+            resp = self.client.post(f\"/api/v1/documents/{doc_id}/analysis\")\n+            self.assertEqual(resp.status_code, 201)\n+            payload = resp.json()\n+            self.assertEqual(payload[\"blueprint\"][\"questions\"][0][\"topic\"], \"sorting \")\n+\n+    def test_really_different_topic_gives_502_and_saves_nothing(self):\n+        doc_id = self._create_test_document(status=\"PARSED\")\n+        mismatched_json = json.dumps({\n+            \"topics\": [{\"name\": \"Graphs\", \"share\": 1.0}],\n+            \"question_types\": [\"MULTIPLE_CHOICE\"],\n+            \"questions\": [{\n+                \"summary\": \"Sorting complexity\",\n+                \"topic\": \"Sorting Algorithms\",\n+                \"question_type\": \"MULTIPLE_CHOICE\",\n+                \"difficulty\": \"basic\"\n+            }],\n+            \"format_notes\": \"\"\n+        })\n+        with patch(\"pilot.app.backend.analysis.generate_text\", return_value=mismatched_json):\n+            resp = self.client.post(f\"/api/v1/documents/{doc_id}/analysis\")\n+            self.assertEqual(resp.status_code, 502)\n+\n+        session_factory = self.app.state.session_factory\n+        with session_factory() as session:\n+            count = session.query(ExamBlueprint).filter_by(document_id=doc_id).count()\n+            self.assertEqual(count, 0)\n+\n+    def test_shares_summing_to_0_9_accepted(self):\n+        doc_id = self._create_test_document(status=\"PARSED\")\n+        shares_0_9_json = json.dumps({\n+            \"topics\": [\n+                {\"name\": \"Algebra\", \"share\": 0.6},\n+                {\"name\": \"Geometry\", \"share\": 0.3}\n+            ],\n+            \"question_types\": [\"SHORT_ANSWER\"],\n+            \"questions\": [\n+                {\n+                    \"summary\": \"Solve quadratic\",\n+                    \"topic\": \"Algebra\",\n+                    \"question_type\": \"SHORT_ANSWER\",\n+                    \"difficulty\": \"intermediate\"\n+                },\n+                {\n+                    \"summary\": \"Calculate triangle area\",\n+                    \"topic\": \"Geometry\",\n+                    \"question_type\": \"SHORT_ANSWER\",\n+                    \"difficulty\": \"basic\"\n+                }\n+            ],\n+            \"format_notes\": \"\"\n+        })\n+        with patch(\"pilot.app.backend.analysis.generate_text\", return_value=shares_0_9_json):\n+            resp = self.client.post(f\"/api/v1/documents/{doc_id}/analysis\")\n+            self.assertEqual(resp.status_code, 201)\n+            payload = resp.json()\n+            self.assertEqual(len(payload[\"blueprint\"][\"topics\"]), 2)\n+\n \n if __name__ == \"__main__\":\n     unittest.main()\n",
+  "changed_files": [
+    {
+      "path": "pilot/app/backend/analysis.py",
+      "purpose": "Update BlueprintAnalysis model validator to allow 1e-9 tolerance on topic share sum bounds and match question topics case-insensitively with stripped whitespace against declared topics."
+    },
+    {
+      "path": "tests/test_backend_decomposition.py",
+      "purpose": "Add unit tests verifying case and whitespace insensitive topic matching, rejection of genuinely mismatched topics, and acceptance of 0.6 + 0.3 topic share sums while retaining all existing assertions."
+    }
+  ],
+  "acceptance_criteria": [
+    {
+      "criterion": "Pipeline extracts topic distributions and question taxonomies from ingested exams.",
+      "status": "addressed",
+      "evidence": "BlueprintAnalysis model and analyze_document function validate and extract topics and question taxonomies with case/whitespace-insensitive topic alignment, verified by test_topic_matching_case_and_whitespace_accepted and test_valid_json_is_saved_and_returned_by_get."
+    },
+    {
+      "criterion": "Question difficulty tiers (e.g., basic, intermediate, advanced) are classified.",
+      "status": "addressed",
+      "evidence": "QuestionItem enforces difficulty as 'basic' | 'intermediate' | 'advanced' and rejects invalid values, verified by test_wrong_difficulty_value_gives_502_and_saves_nothing."
+    },
+    {
+      "criterion": "Extracted structural metadata is persisted in a standardized JSON format.",
+      "status": "addressed",
+      "evidence": "ExamBlueprint entity persists blueprint_json in SQLite, and endpoints POST /api/v1/documents/{id}/analysis and GET /api/v1/blueprints/{id} return standardized JSON blueprints."
+    }
+  ],
+  "tests_added": [
+    "tests/test_backend_decomposition.py"
+  ],
+  "assumptions": [
+    "Document text truncation threshold is 20,000 characters to prevent LLM context overflows while preserving question layouts and topics."
+  ],
+  "unresolved_issues": [],
+  "llm_usage": {
+    "requests": 2,
+    "prompt_tokens": 41960,
+    "output_tokens": 7013,
+    "total_tokens": 48973,
+    "attempts": 2,
+    "duration_seconds": 73.0,
+    "waited_seconds": 30.0,
+    "error": null
+  },
+  "human_feedback_initial": null
+}
