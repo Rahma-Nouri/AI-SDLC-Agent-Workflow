@@ -307,6 +307,77 @@ class TestStructuralDecompositionBackend(unittest.TestCase):
         resp = self.client.get("/api/v1/blueprints/non-existent-blueprint-id")
         self.assertEqual(resp.status_code, 404)
 
+    def test_topic_matching_case_and_whitespace_accepted(self):
+        doc_id = self._create_test_document(status="PARSED")
+        valid_json = json.dumps({
+            "topics": [{"name": "Sorting", "share": 1.0}],
+            "question_types": ["MULTIPLE_CHOICE"],
+            "questions": [{
+                "summary": "Merge sort test",
+                "topic": "sorting ",
+                "question_type": "MULTIPLE_CHOICE",
+                "difficulty": "basic"
+            }],
+            "format_notes": ""
+        })
+        with patch("pilot.app.backend.analysis.generate_text", return_value=valid_json):
+            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
+            self.assertEqual(resp.status_code, 201)
+            payload = resp.json()
+            self.assertEqual(payload["blueprint"]["questions"][0]["topic"], "sorting ")
+
+    def test_really_different_topic_gives_502_and_saves_nothing(self):
+        doc_id = self._create_test_document(status="PARSED")
+        mismatched_json = json.dumps({
+            "topics": [{"name": "Graphs", "share": 1.0}],
+            "question_types": ["MULTIPLE_CHOICE"],
+            "questions": [{
+                "summary": "Sorting complexity",
+                "topic": "Sorting Algorithms",
+                "question_type": "MULTIPLE_CHOICE",
+                "difficulty": "basic"
+            }],
+            "format_notes": ""
+        })
+        with patch("pilot.app.backend.analysis.generate_text", return_value=mismatched_json):
+            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
+            self.assertEqual(resp.status_code, 502)
+
+        session_factory = self.app.state.session_factory
+        with session_factory() as session:
+            count = session.query(ExamBlueprint).filter_by(document_id=doc_id).count()
+            self.assertEqual(count, 0)
+
+    def test_shares_summing_to_0_9_accepted(self):
+        doc_id = self._create_test_document(status="PARSED")
+        shares_0_9_json = json.dumps({
+            "topics": [
+                {"name": "Algebra", "share": 0.6},
+                {"name": "Geometry", "share": 0.3}
+            ],
+            "question_types": ["SHORT_ANSWER"],
+            "questions": [
+                {
+                    "summary": "Solve quadratic",
+                    "topic": "Algebra",
+                    "question_type": "SHORT_ANSWER",
+                    "difficulty": "intermediate"
+                },
+                {
+                    "summary": "Calculate triangle area",
+                    "topic": "Geometry",
+                    "question_type": "SHORT_ANSWER",
+                    "difficulty": "basic"
+                }
+            ],
+            "format_notes": ""
+        })
+        with patch("pilot.app.backend.analysis.generate_text", return_value=shares_0_9_json):
+            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
+            self.assertEqual(resp.status_code, 201)
+            payload = resp.json()
+            self.assertEqual(len(payload["blueprint"]["topics"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

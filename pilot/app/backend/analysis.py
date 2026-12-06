@@ -27,13 +27,15 @@ class BlueprintAnalysis(BaseModel):
     @model_validator(mode="after")
     def validate_blueprint(self) -> "BlueprintAnalysis":
         total_share = sum(t.share for t in self.topics)
-        if not (0.90 <= total_share <= 1.10):
+        # 1.0 +/- 0.1 with an extra 1e-9 float tolerance to ensure sums like 0.6 + 0.3 (0.9) are accepted
+        if not ((0.90 - 1e-9) <= total_share <= (1.10 + 1e-9)):
             raise ValueError(f"Topic shares must sum to 1.0 within +/- 0.1. Current sum: {total_share:.4f}")
 
-        topic_names = {t.name for t in self.topics}
+        normalized_topics = {t.name.strip().lower() for t in self.topics}
         for q in self.questions:
-            if q.topic not in topic_names:
-                raise ValueError(f"Question topic '{q.topic}' is not in the declared topics list: {sorted(topic_names)}")
+            if q.topic.strip().lower() not in normalized_topics:
+                declared_names = sorted({t.name for t in self.topics})
+                raise ValueError(f"Question topic '{q.topic}' is not in the declared topics list: {declared_names}")
         return self
 
 
