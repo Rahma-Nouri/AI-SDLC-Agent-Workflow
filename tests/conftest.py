@@ -1,9 +1,19 @@
-"""Shared test safety: no test may ask the real npm registry (I9) or wait for a Gemini retry (I16)."""
+"""Shared test safety: no test may ask the real npm registry (I9), wait for a Gemini
+retry (I16) or call the real claude command (W2)."""
 
 import pytest
 
+import agents.claude_testing_agent as claude_testing_agent
 import agents.gemini_call as gemini_call
 import agents.h2b_ui_stack as h2b_ui_stack
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(args, *rest, **kwargs):
+        raise AssertionError(f"a test tried to run the real claude command {args[:2]}; pass a fake runner")
+
+    monkeypatch.setattr(claude_testing_agent, "default_runner", refuse)
 
 
 @pytest.fixture(autouse=True)

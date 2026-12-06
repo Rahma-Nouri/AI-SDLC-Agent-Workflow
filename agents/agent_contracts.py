@@ -12,10 +12,11 @@ class ContractModel(BaseModel):
 
 
 class LlmUsage(ContractModel):
-    """Gemini usage of one or more requests (evidence for the evaluation).
+    """LLM usage of one or more requests (evidence for the evaluation).
 
-    A token count is None when Gemini did not report it: we never guess.
-    total_tokens is Gemini's own total, which also counts the model's thinking
+    Gemini (the code agents) and Claude (the W2 Claude Testing Agent).
+    A token count is None when the model did not report it: we never guess.
+    Gemini's total_tokens is its own total, which also counts the model's thinking
     tokens, so it can be larger than prompt_tokens + output_tokens.
     """
 

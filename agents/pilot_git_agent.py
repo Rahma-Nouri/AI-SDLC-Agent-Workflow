@@ -610,6 +610,10 @@ class PilotGitAgent:
         self._git(*commit_identity(branch), "commit", "-m", f"[{task_id}] {message}")
         return self._git("rev-parse", "--short", "HEAD").stdout.strip()
 
+    def changed_paths(self):
+        """W2: every uncommitted change in the pilot (to find files a test run left behind)."""
+        return list(self._changed_paths())
+
     def pending_records(self):
         """Run records under outputs/ that are not committed yet."""
         return [path for path in self._changed_paths() if path.startswith(RECORDS_PREFIX)]
