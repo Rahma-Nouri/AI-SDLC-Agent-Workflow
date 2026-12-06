@@ -1,14 +1,19 @@
+import json
 import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+# Ensure blueprints model is loaded before database initialization so tables exist
+import pilot.app.backend.blueprints as blueprints_module
+from pilot.app.backend.analysis import AnalysisError, analyze_document
+from pilot.app.backend.blueprints import ExamBlueprint
 from pilot.app.backend.database import get_default_data_dir, get_engine, get_session_factory, init_db
 from pilot.app.backend.models import Document, User
 from pilot.app.backend.parser import (
@@ -33,6 +38,13 @@ class DocumentDetailResponse(BaseModel):
     doc_type: str
     status: str
     extracted_char_count: int
+    created_at: str
+
+
+class BlueprintAnalysisResponse(BaseModel):
+    blueprint_id: str
+    document_id: str
+    blueprint: Dict[str, Any]
     created_at: str
 
 
@@ -109,7 +121,6 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
             doc_id = str(uuid.uuid4())
 
             file_bytes = await file.read()
-            # Sanitize filename: take only name part, stripping directory components
             safe_filename = Path(file.filename or "document.bin").name
             if not safe_filename:
                 safe_filename = "document.bin"
@@ -117,7 +128,6 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
             storage_dir = get_storage_dir()
             target_path = (storage_dir / f"{doc_id}_{safe_filename}").resolve()
 
-            # Enforce that stored file is strictly inside the uploads directory
             try:
                 target_path.relative_to(storage_dir)
             except ValueError:
@@ -199,6 +209,94 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
                 doc_type=doc.doc_type,
                 status=doc.status,
                 extracted_char_count=extracted_len,
+                created_at=created_at_str,
+            )
+
+    @app.post(
+        "/api/v1/documents/{document_id}/analysis",
+        response_model=BlueprintAnalysisResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def analyze_document_endpoint(document_id: str):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            doc = session.query(Document).filter_by(id=document_id).first()
+            if not doc:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Document '{document_id}' not found.",
+                )
+            if doc.status != "PARSED" or not doc.parsed_text:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Document '{document_id}' has not been parsed successfully.",
+                )
+
+            demo_user = ensure_demo_user(session)
+            try:
+                blueprint_data = analyze_document(doc.parsed_text)
+            except AnalysisError as e:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Document analysis failed due to invalid LLM output or connection issue.",
+                ) from None
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Document analysis failed unexpectedly.",
+                ) from None
+
+            blueprint_id = str(uuid.uuid4())
+            blueprint_record = ExamBlueprint(
+                id=blueprint_id,
+                document_id=doc.id,
+                user_id=demo_user.id,
+                blueprint_json=json.dumps(blueprint_data),
+            )
+            session.add(blueprint_record)
+            session.commit()
+            session.refresh(blueprint_record)
+
+            created_at_str = (
+                blueprint_record.created_at.isoformat()
+                if isinstance(blueprint_record.created_at, datetime)
+                else str(blueprint_record.created_at)
+            )
+            return BlueprintAnalysisResponse(
+                blueprint_id=blueprint_record.id,
+                document_id=blueprint_record.document_id,
+                blueprint=blueprint_data,
+                created_at=created_at_str,
+            )
+
+    @app.get(
+        "/api/v1/blueprints/{blueprint_id}",
+        response_model=BlueprintAnalysisResponse,
+        status_code=status.HTTP_200_OK,
+    )
+    def get_blueprint_endpoint(blueprint_id: str):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            bp = session.query(ExamBlueprint).filter_by(id=blueprint_id).first()
+            if not bp:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Blueprint '{blueprint_id}' not found.",
+                )
+            try:
+                parsed_blueprint = json.loads(bp.blueprint_json)
+            except Exception:
+                parsed_blueprint = {}
+
+            created_at_str = (
+                bp.created_at.isoformat()
+                if isinstance(bp.created_at, datetime)
+                else str(bp.created_at)
+            )
+            return BlueprintAnalysisResponse(
+                blueprint_id=bp.id,
+                document_id=bp.document_id,
+                blueprint=parsed_blueprint,
                 created_at=created_at_str,
             )
 
