@@ -27,6 +27,10 @@ class BackendDeveloperAgent:
     BACKEND_ROOT = PurePosixPath("pilot/app/backend")
     MAX_API_ATTEMPTS = 3
 
+    # I20: the agent returns whole files, and the pilot's main.py grew to about
+    # 550 lines; the T6 revise on 6 Dec stopped at MAX_TOKENS with 16384.
+    MAX_OUTPUT_TOKENS = 32768
+
     # I19 (#95): the only lines this agent may ADD to the root .gitignore.
     # T4 could not ignore its data folders, so they would show up in Git.
     ALLOWED_GITIGNORE_LINES = {"pilot_data/", "uploads/"}
@@ -122,7 +126,7 @@ class BackendDeveloperAgent:
                 response_json_schema=(
                     BackendDeveloperModelResponse.model_json_schema()
                 ),
-                max_output_tokens=16384,
+                max_output_tokens=self.MAX_OUTPUT_TOKENS,
                 thinking_config=types.ThinkingConfig(
                     thinking_level="low",
                 ),

@@ -184,6 +184,19 @@ def test_backend_patch_t2_commits_tests_and_records_on_its_own_branch(tmp_path, 
     assert "never binary files" in prompt
 
 
+def test_backend_request_allows_32768_output_tokens(tmp_path, approve_h2):
+    # I20: whole files need room; the T6 revise on 6 Dec stopped at MAX_TOKENS with 16384.
+    from agents.documentation_agent import DocumentationAgent
+    from agents.frontend_developer import FrontendDeveloperAgent
+
+    _outcome, client = run_backend(make_backend_repo(tmp_path))
+
+    assert client.requests[0]["config"].max_output_tokens == 32768
+    assert BackendDeveloperAgent.MAX_OUTPUT_TOKENS == 32768
+    assert FrontendDeveloperAgent.MAX_OUTPUT_TOKENS == 32768  # its own constant, unchanged
+    assert DocumentationAgent.MAX_OUTPUT_TOKENS == 16384  # unchanged
+
+
 def test_backend_patch_works_when_backend_has_a_pycache_folder(tmp_path, approve_h2):
     # I18 (#94): Python leaves __pycache__/*.pyc after a manual test run (ignored by Git).
     repo = make_backend_repo(tmp_path)
