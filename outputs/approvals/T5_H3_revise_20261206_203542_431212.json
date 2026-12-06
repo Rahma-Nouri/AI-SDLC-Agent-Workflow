@@ -1,0 +1,17 @@
+{
+  "gate": "H3",
+  "task_id": "T5",
+  "branch": "agent/T5-attempt-1",
+  "decision": "revise",
+  "decided_at": "2026-12-06T20:35:32",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "8d74385 AI-SDLC Backend Agent: [T5] Record the independent tests (Claude Testing Agent)",
+    "3b97606 AI-SDLC Backend Agent: [T5] Record the correction loop report",
+    "b785526 AI-SDLC Backend Agent: [T5] Record the patch proposal and report",
+    "45ac4ed AI-SDLC Backend Agent: [T5] Implement the Structural and Pedagogical Decomposition Service by..."
+  ],
+  "notes": "Good: honest criteria, blueprints.py without touching models.py, endpoints, .gitignore. Please fix these exact points and keep everything else: 1) In analysis.py make topics, question_types and questions REQUIRED (no defaults), with at least 1 topic and at least 1 question; use strict types so a share given as a string like \"0.5\" is rejected. 2) Reject the answer when the topic shares do not add up to 1.0 within plus or minus 0.1. 3) In the prompt: one entry per question found in the text, and each question's topic must be one of the listed topic names; remove the muddled sentence about markdown fences (just say: answer with JSON only). 4) Cap the parsed text sent in the prompt at 20000 characters and say in the prompt when it was cut. 5) Tests: {} gives 502 and saves nothing; a share above 1 gives 502; shares summing to 0.7 give 502; a string share gives 502; text longer than 20000 characters is cut in the prompt. Do NOT remove or weaken any existing assertion.",
+  "tests_may_change": true
+}
