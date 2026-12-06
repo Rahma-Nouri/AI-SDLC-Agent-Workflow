@@ -6,16 +6,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-# Ensure blueprints model is loaded before database initialization so tables exist
+# Ensure blueprints and exam models are loaded before database initialization so tables exist
 import pilot.app.backend.blueprints as blueprints_module
+import pilot.app.backend.exams as exams_module
 from pilot.app.backend.analysis import AnalysisError, analyze_document
 from pilot.app.backend.blueprints import ExamBlueprint
 from pilot.app.backend.database import get_default_data_dir, get_engine, get_session_factory, init_db
-from pilot.app.backend.models import Document, User
+from pilot.app.backend.exams import ExamQuestion
+from pilot.app.backend.generation import GenerationError, generate_exam_questions
+from pilot.app.backend.models import Document, GeneratedExam, User
 from pilot.app.backend.parser import (
     CorruptedDocumentError,
     DocumentParser,
@@ -24,6 +27,9 @@ from pilot.app.backend.parser import (
 
 DEMO_USER_EMAIL = "demo_student@example.com"
 ALLOWED_DOC_TYPES = {"EXAM_SAMPLE", "LECTURE_NOTE", "SLIDE_DECK"}
+
+# In-memory dictionary for pipeline progress indicators (job tracking)
+JOB_PROGRESS: Dict[str, Dict[str, Any]] = {}
 
 
 class DocumentUploadResponse(BaseModel):
@@ -48,6 +54,40 @@ class BlueprintAnalysisResponse(BaseModel):
     created_at: str
 
 
+class ExamGenerateRequest(BaseModel):
+    source_blueprint_id: str
+    study_document_ids: Optional[List[str]] = Field(default_factory=list)
+    adaptive_mode: Optional[bool] = False
+
+
+class ExamGenerateResponse(BaseModel):
+    job_id: str
+
+
+class ExamStatusResponse(BaseModel):
+    exam_id: str
+    status: str
+    message: str
+    questions_ready: int
+    dropped_duplicates: int
+
+
+class ExamQuestionFrontend(BaseModel):
+    question_id: str
+    sequence_order: int
+    question_type: str
+    prompt: str
+    options: Optional[List[str]] = None
+    points: int
+
+
+class ExamDetailFrontendResponse(BaseModel):
+    exam_id: str
+    title: str
+    total_questions: int
+    questions: List[ExamQuestionFrontend]
+
+
 def get_storage_dir() -> Path:
     base_dir = get_default_data_dir()
     uploads_dir = (base_dir / "uploads").resolve()
@@ -63,6 +103,93 @@ def ensure_demo_user(session) -> User:
         session.commit()
         session.refresh(user)
     return user
+
+
+def run_exam_generation_task(exam_id: str, session_factory):
+    with session_factory() as session:
+        exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
+        if not exam:
+            return
+
+        JOB_PROGRESS[exam_id] = {
+            "status": "GENERATING",
+            "message": "Pipeline running: generating questions from blueprint...",
+            "questions_ready": 0,
+            "dropped_duplicates": 0,
+        }
+
+        blueprint = session.query(ExamBlueprint).filter_by(id=exam.source_blueprint_id).first()
+        if not blueprint:
+            exam.status = "FAILED"
+            session.commit()
+            JOB_PROGRESS[exam_id] = {
+                "status": "FAILED",
+                "message": "Source blueprint not found.",
+                "questions_ready": 0,
+                "dropped_duplicates": 0,
+            }
+            return
+
+        doc = session.query(Document).filter_by(id=blueprint.document_id).first()
+        source_text = doc.parsed_text if (doc and doc.parsed_text) else ""
+
+        try:
+            blueprint_data = json.loads(blueprint.blueprint_json)
+            gen_result = generate_exam_questions(blueprint_data, source_text)
+            accepted_questions = gen_result["accepted_questions"]
+            dropped_duplicates = gen_result["dropped_duplicates"]
+
+            if not accepted_questions:
+                exam.status = "FAILED"
+                session.commit()
+                JOB_PROGRESS[exam_id] = {
+                    "status": "FAILED",
+                    "message": "All generated questions were rejected as verbatim duplicates.",
+                    "questions_ready": 0,
+                    "dropped_duplicates": dropped_duplicates,
+                }
+                return
+
+            for idx, q in enumerate(accepted_questions, start=1):
+                q_record = ExamQuestion(
+                    question_id=str(uuid.uuid4()),
+                    exam_id=exam.id,
+                    sequence_order=idx,
+                    question_type=q.question_type,
+                    prompt=q.prompt,
+                    options_json=json.dumps(q.options) if q.options else None,
+                    points=q.points,
+                    correct_option=q.correct_option,
+                    model_answer=q.model_answer,
+                )
+                session.add(q_record)
+
+            exam.status = "READY"
+            session.commit()
+            JOB_PROGRESS[exam_id] = {
+                "status": "READY",
+                "message": "Mock exam questions successfully synthesized.",
+                "questions_ready": len(accepted_questions),
+                "dropped_duplicates": dropped_duplicates,
+            }
+        except GenerationError as exc:
+            exam.status = "FAILED"
+            session.commit()
+            JOB_PROGRESS[exam_id] = {
+                "status": "FAILED",
+                "message": "Question generation pipeline failed: schema or parsing error.",
+                "questions_ready": 0,
+                "dropped_duplicates": 0,
+            }
+        except Exception:
+            exam.status = "FAILED"
+            session.commit()
+            JOB_PROGRESS[exam_id] = {
+                "status": "FAILED",
+                "message": "Question generation pipeline failed unexpectedly.",
+                "questions_ready": 0,
+                "dropped_duplicates": 0,
+            }
 
 
 @asynccontextmanager
@@ -235,7 +362,7 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
             demo_user = ensure_demo_user(session)
             try:
                 blueprint_data = analyze_document(doc.parsed_text)
-            except AnalysisError as e:
+            except AnalysisError:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail="Document analysis failed due to invalid LLM output or connection issue.",
@@ -298,6 +425,128 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
                 document_id=bp.document_id,
                 blueprint=parsed_blueprint,
                 created_at=created_at_str,
+            )
+
+    @app.post(
+        "/api/v1/exams/generate",
+        response_model=ExamGenerateResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def generate_exam_endpoint(
+        payload: ExamGenerateRequest,
+        background_tasks: BackgroundTasks,
+    ):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            demo_user = ensure_demo_user(session)
+            bp = session.query(ExamBlueprint).filter_by(id=payload.source_blueprint_id).first()
+            if not bp:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Source blueprint '{payload.source_blueprint_id}' not found.",
+                )
+
+            exam_id = str(uuid.uuid4())
+            exam_record = GeneratedExam(
+                id=exam_id,
+                user_id=demo_user.id,
+                source_blueprint_id=payload.source_blueprint_id,
+                title="Practice Exam",
+                is_adaptive=bool(payload.adaptive_mode),
+                status="GENERATING",
+            )
+            session.add(exam_record)
+            session.commit()
+
+            JOB_PROGRESS[exam_id] = {
+                "status": "GENERATING",
+                "message": "Pipeline queued: generating exam questions...",
+                "questions_ready": 0,
+                "dropped_duplicates": 0,
+            }
+
+            background_tasks.add_task(run_exam_generation_task, exam_id, session_factory)
+            return ExamGenerateResponse(job_id=exam_id)
+
+    @app.get(
+        "/api/v1/exams/{exam_id}/status",
+        response_model=ExamStatusResponse,
+        status_code=status.HTTP_200_OK,
+    )
+    def get_exam_status_endpoint(exam_id: str):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
+            if not exam:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Exam '{exam_id}' not found.",
+                )
+
+            progress = JOB_PROGRESS.get(exam_id, {})
+            q_count = session.query(ExamQuestion).filter_by(exam_id=exam.id).count()
+            exam_status = exam.status
+            default_msg = "Mock exam questions successfully synthesized." if exam_status == "READY" else (
+                "Exam generation in progress." if exam_status == "GENERATING" else "Exam generation failed."
+            )
+            msg = progress.get("message", default_msg)
+            dropped = progress.get("dropped_duplicates", 0)
+
+            return ExamStatusResponse(
+                exam_id=exam.id,
+                status=exam_status,
+                message=msg,
+                questions_ready=q_count,
+                dropped_duplicates=dropped,
+            )
+
+    @app.get(
+        "/api/v1/exams/{exam_id}",
+        response_model=ExamDetailFrontendResponse,
+        status_code=status.HTTP_200_OK,
+    )
+    def get_exam_detail_endpoint(exam_id: str):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
+            if not exam:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Exam '{exam_id}' not found.",
+                )
+
+            if exam.status != "READY":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Exam '{exam_id}' is not ready (current status: {exam.status}).",
+                )
+
+            questions = (
+                session.query(ExamQuestion)
+                .filter_by(exam_id=exam.id)
+                .order_by(ExamQuestion.sequence_order)
+                .all()
+            )
+
+            frontend_questions: List[ExamQuestionFrontend] = []
+            for q in questions:
+                opts = json.loads(q.options_json) if q.options_json else None
+                frontend_questions.append(
+                    ExamQuestionFrontend(
+                        question_id=q.question_id,
+                        sequence_order=q.sequence_order,
+                        question_type=q.question_type,
+                        prompt=q.prompt,
+                        options=opts,
+                        points=q.points,
+                    )
+                )
+
+            return ExamDetailFrontendResponse(
+                exam_id=exam.id,
+                title=exam.title,
+                total_questions=len(frontend_questions),
+                questions=frontend_questions,
             )
 
     return app
