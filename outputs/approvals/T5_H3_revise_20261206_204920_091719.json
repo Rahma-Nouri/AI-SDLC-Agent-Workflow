@@ -1,0 +1,24 @@
+{
+  "gate": "H3",
+  "task_id": "T5",
+  "branch": "agent/T5-attempt-1",
+  "decision": "revise",
+  "decided_at": "2026-12-06T20:49:10",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "78caac1 AI-SDLC Backend Agent: [T5] Record the h3 revise report",
+    "4dc3346 AI-SDLC Backend Agent: [T5] Record the H3 revision request",
+    "5a85197 AI-SDLC Backend Agent: [T5] Record the independent tests (Claude Testing Agent)",
+    "23ff9bf AI-SDLC Backend Agent: [T5] Record the h3 revise report",
+    "893f94c AI-SDLC Backend Agent: [T5] Record the revision proposal and report",
+    "a6440bc AI-SDLC Backend Agent: [T5] H3 revision: Updated the structural and pedagogical decomposition...",
+    "7953f04 AI-SDLC Backend Agent: [T5] Record the H3 revision request",
+    "8d74385 AI-SDLC Backend Agent: [T5] Record the independent tests (Claude Testing Agent)",
+    "3b97606 AI-SDLC Backend Agent: [T5] Record the correction loop report",
+    "b785526 AI-SDLC Backend Agent: [T5] Record the patch proposal and report",
+    "45ac4ed AI-SDLC Backend Agent: [T5] Implement the Structural and Pedagogical Decomposition Service by..."
+  ],
+  "notes": "Revision 1 is good; keep everything. Two small fixes only: 1) The check that each question's topic is one of the topic names must ignore upper/lower case and spaces at the start and end (for example \"sorting \" matches \"Sorting\"); keep rejecting a topic that is really different (for example \"Sorting Algorithms\" vs \"Graphs\"). 2) Allow a tiny float rounding margin in the share-sum check (1.0 plus or minus 0.1, with an extra 1e-9) so 0.6 + 0.3 is accepted. Tests: \"sorting \" vs \"Sorting\" is accepted; a really different topic still gives 502; shares 0.6 + 0.3 are accepted. Do NOT remove or weaken any existing assertion.",
+  "tests_may_change": true
+}

@@ -1,0 +1,108 @@
+{
+  "task_id": "T5",
+  "branch": "agent/T5-attempt-1",
+  "tests_generated": [
+    "tests/test_backend_decomposition.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_decomposition.py"
+  ],
+  "environment": [
+    {
+      "status": "ready",
+      "python": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe",
+      "packages": [
+        "SQLAlchemy>=2.0.0",
+        "fastapi==0.165.2",
+        "google-genai==2.29.0",
+        "pypdf>=4.0.0",
+        "pytest==9.1.1",
+        "python-dotenv==1.2.4",
+        "python-multipart==0.0.34",
+        "reportlab>=4.0.0",
+        "uvicorn==0.55.0"
+      ],
+      "installed_now": false,
+      "detail": "Packages unchanged since the last approval."
+    }
+  ],
+  "validation": [
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/analysis.py",
+      "line": 4,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/main.py",
+      "line": 11,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    }
+  ],
+  "runs": [
+    {
+      "attempt": 1,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_decomposition.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "..............                                                           [100%]\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n14 passed, 1 warning in 2.56s\n"
+    }
+  ],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "committed",
+      "detail": "Updated the structural and pedagogical decomposition service to enforce strict validation on topics, question types, and questions, including strict type checking, non-empty minimum lengths, topic share sum tolerance checking (+/- 0.1 around 1.0), topic cross-referencing in questions, capping prompt text at 20,000 characters with truncation notice, simplified prompt instructions for pure JSON output, and added required test coverage for all validation edge cases.",
+      "patch_path": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\outputs\\proposed_changes\\T5_backend_revise1_20261206_203931_776344.patch",
+      "code_commit": "a6440bc"
+    }
+  ],
+  "final_result": "passed",
+  "decision": "ready_for_review",
+  "trigger": "h3_revise",
+  "human_feedback": "Good: honest criteria, blueprints.py without touching models.py, endpoints, .gitignore. Please fix these exact points and keep everything else: 1) In analysis.py make topics, question_types and questions REQUIRED (no defaults), with at least 1 topic and at least 1 question; use strict types so a share given as a string like \"0.5\" is rejected. 2) Reject the answer when the topic shares do not add up to 1.0 within plus or minus 0.1. 3) In the prompt: one entry per question found in the text, and each question's topic must be one of the listed topic names; remove the muddled sentence about markdown fences (just say: answer with JSON only). 4) Cap the parsed text sent in the prompt at 20000 characters and say in the prompt when it was cut. 5) Tests: {} gives 502 and saves nothing; a share above 1 gives 502; shares summing to 0.7 give 502; a string share gives 502; text longer than 20000 characters is cut in the prompt. Do NOT remove or weaken any existing assertion.",
+  "tests_may_change": true,
+  "llm_usage": {
+    "requests": 1,
+    "prompt_tokens": 39998,
+    "output_tokens": 6258,
+    "total_tokens": 46256,
+    "attempts": 1,
+    "duration_seconds": 228.7,
+    "waited_seconds": 0.0,
+    "error": null
+  },
+  "regression_tests": [
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx",
+    "tests/test_backend_database.py",
+    "tests/test_backend_ingestion.py",
+    "tests/test_backend_parser.py",
+    "tests/test_backend_runtime_config.py"
+  ],
+  "regression_owners": {
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx": "T7",
+    "tests/test_backend_database.py": "T1",
+    "tests/test_backend_ingestion.py": "T4",
+    "tests/test_backend_parser.py": "T2",
+    "tests/test_backend_runtime_config.py": "T3"
+  },
+  "regression_runs": [
+    {
+      "attempt": 0,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_database.py tests/test_backend_ingestion.py tests/test_backend_parser.py tests/test_backend_runtime_config.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "...........................                                              [100%]\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\n.venv\\Lib\\site-packages\\google\\genai\\types.py:42\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\google\\genai\\types.py:42: DeprecationWarning: '_UnionGenericAlias' is deprecated and slated for removal in Python 3.17\n    VersionedUnionType = Union[builtin_types.UnionType, _UnionGenericAlias]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n27 passed, 2 warnings in 1.86s\n"
+    },
+    {
+      "attempt": 0,
+      "command": "npx.cmd --no vitest run src/components/PracticeExamView.test.tsx",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "\n RUN  v1.6.1 C:/Users/HP/OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem/1st semester/AI-SDLC-pilot-workspace/pilot/app/frontend\n\n ✓ src/components/PracticeExamView.test.tsx  (4 tests) 834ms\n\n Test Files  1 passed (1)\n      Tests  4 passed (4)\n   Start at  20:39:42\n   Duration  2.98s (transform 70ms, setup 268ms, collect 300ms, tests 834ms, environment 1.05s, prepare 177ms)\n\n"
+    }
+  ],
+  "regression_not_run": [],
+  "regression_result": "passed"
+}

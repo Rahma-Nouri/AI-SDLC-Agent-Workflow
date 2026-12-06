@@ -1,0 +1,57 @@
+{
+  "gate": "H3",
+  "task_id": "T5",
+  "branch": "agent/T5-attempt-1",
+  "decision": "approve",
+  "decided_at": "2026-12-06T21:16:37",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "d89a5d7 AI-SDLC Backend Agent: [T5] Record the h3 revise report",
+    "e4b332f AI-SDLC Backend Agent: [T5] Record the revision proposal and report",
+    "05282d2 AI-SDLC Backend Agent: [T5] H3 revision: Updated structural decomposition validation to perform...",
+    "8429e1b AI-SDLC Backend Agent: [T5] Record the H3 revision request",
+    "7dc483f AI-SDLC Backend Agent: [T5] Record the h3 revise report",
+    "19cb20a AI-SDLC Backend Agent: [T5] Record the H3 revision request",
+    "78caac1 AI-SDLC Backend Agent: [T5] Record the h3 revise report",
+    "4dc3346 AI-SDLC Backend Agent: [T5] Record the H3 revision request",
+    "5a85197 AI-SDLC Backend Agent: [T5] Record the independent tests (Claude Testing Agent)",
+    "23ff9bf AI-SDLC Backend Agent: [T5] Record the h3 revise report",
+    "893f94c AI-SDLC Backend Agent: [T5] Record the revision proposal and report",
+    "a6440bc AI-SDLC Backend Agent: [T5] H3 revision: Updated the structural and pedagogical decomposition...",
+    "7953f04 AI-SDLC Backend Agent: [T5] Record the H3 revision request",
+    "8d74385 AI-SDLC Backend Agent: [T5] Record the independent tests (Claude Testing Agent)",
+    "3b97606 AI-SDLC Backend Agent: [T5] Record the correction loop report",
+    "b785526 AI-SDLC Backend Agent: [T5] Record the patch proposal and report",
+    "45ac4ed AI-SDLC Backend Agent: [T5] Implement the Structural and Pedagogical Decomposition Service by..."
+  ],
+  "reason": "Approved after 2 revisions. Real: analysis.py (one short prompt via generate_text, JSON only, fences stripped, strict pydantic: required topics/question_types/questions, strict float shares summing to 1.0 +-0.1, question topics match the topic names ignoring case and outer spaces, text capped at 20000 characters with a note), ExamBlueprint in a new blueprints.py without touching models.py, POST /api/v1/documents/{id}/analysis (201/404/409/502, key never leaked) and GET /api/v1/blueprints/{id}, .gitignore gained pilot_data/ and uploads/ (first agent use of I19). All 3 criteria honest; 44 backend tests passed; regression T1-T4 + T7 passed. Independent Claude Testing Agent (W2, first real runs): 15/15 and 20/20 passed; its tests caught a removed share limit that all agent tests missed, and were the only tests of the topic-name rule. Try 1 was refused by the syntax check (Gemini broke models.py). Real Gemini answer still to be seen in the demo (tracked in #49).",
+  "issue": 51,
+  "issue_closed": true,
+  "revisions": [
+    {
+      "record": "T5_H3_revise_20261206_203542_431212.json",
+      "decided_at": "2026-12-06T20:35:32",
+      "feedback": "Good: honest criteria, blueprints.py without touching models.py, endpoints, .gitignore. Please fix these exact points and keep everything else: 1) In analysis.py make topics, question_types and questions REQUIRED (no defaults), with at least 1 topic and at least 1 question; use strict types so a share given as a string like \"0.5\" is rejected. 2) Reject the answer when the topic shares do not add up to 1.0 within plus or minus 0.1. 3) In the prompt: one entry per question found in the text, and each question's topic must be one of the listed topic names; remove the muddled sentence about markdown fences (just say: answer with JSON only). 4) Cap the parsed text sent in the prompt at 20000 characters and say in the prompt when it was cut. 5) Tests: {} gives 502 and saves nothing; a share above 1 gives 502; shares summing to 0.7 give 502; a string share gives 502; text longer than 20000 characters is cut in the prompt. Do NOT remove or weaken any existing assertion.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T5_H3_revise_20261206_204642_347602.json",
+      "decided_at": "2026-12-06T20:46:30",
+      "feedback": "Revision 1 is good; keep everything. Two small fixes only: 1) The check that each question's topic is one of the topic names must ignore upper/lower case and spaces at the start and end (for example \"sorting \" matches \"Sorting\"); keep rejecting a topic that is really different (for example \"Sorting Algorithms\" vs \"Graphs\"). 2) Allow a tiny float rounding margin in the share-sum check (1.0 plus or minus 0.1, with an extra 1e-9) so 0.6 + 0.3 is accepted. Tests: \"sorting \" vs \"Sorting\" is accepted; a really different topic still gives 502; shares 0.6 + 0.3 are accepted. Do NOT remove or weaken any existing assertion.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T5_H3_revise_20261206_204920_091719.json",
+      "decided_at": "2026-12-06T20:49:10",
+      "feedback": "Revision 1 is good; keep everything. Two small fixes only: 1) The check that each question's topic is one of the topic names must ignore upper/lower case and spaces at the start and end (for example \"sorting \" matches \"Sorting\"); keep rejecting a topic that is really different (for example \"Sorting Algorithms\" vs \"Graphs\"). 2) Allow a tiny float rounding margin in the share-sum check (1.0 plus or minus 0.1, with an extra 1e-9) so 0.6 + 0.3 is accepted. Tests: \"sorting \" vs \"Sorting\" is accepted; a really different topic still gives 502; shares 0.6 + 0.3 are accepted. Do NOT remove or weaken any existing assertion.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T5_H3_revise_20261206_210548_780541.json",
+      "decided_at": "2026-12-06T21:05:31",
+      "feedback": "Revision 1 is good; keep everything. Two small fixes only: 1) The check that each question's topic is one of the topic names must ignore upper/lower case and spaces at the start and end (for example \"sorting \" matches \"Sorting\"); keep rejecting a topic that is really different (for example \"Sorting Algorithms\" vs \"Graphs\"). 2) Allow a tiny float rounding margin in the share-sum check (1.0 plus or minus 0.1, with an extra 1e-9) so 0.6 + 0.3 is accepted. Tests: \"sorting \" vs \"Sorting\" is accepted; a really different topic still gives 502; shares 0.6 + 0.3 are accepted. Do NOT remove or weaken any existing assertion.",
+      "tests_may_change": true
+    }
+  ]
+}

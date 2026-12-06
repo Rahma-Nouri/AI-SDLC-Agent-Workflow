@@ -1,0 +1,55 @@
+{
+  "task_id": "T5",
+  "branch": "agent/T5-attempt-1",
+  "tests_generated": [
+    "tests/test_backend_decomposition.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_decomposition.py"
+  ],
+  "environment": [],
+  "validation": [
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/analysis.py",
+      "line": 4,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/main.py",
+      "line": 11,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    }
+  ],
+  "runs": [],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "failed",
+      "detail": "No revision proposal: external: Gemini 503 (not an agent failure): the model is overloaded or unavailable (2 attempts in 40 s, waited 30 s). Try again later. Details: 503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', 'status': 'UNAVAILABLE'}}",
+      "patch_path": null,
+      "code_commit": null
+    }
+  ],
+  "final_result": "failed",
+  "decision": "needs_revision",
+  "trigger": "h3_revise",
+  "human_feedback": "Revision 1 is good; keep everything. Two small fixes only: 1) The check that each question's topic is one of the topic names must ignore upper/lower case and spaces at the start and end (for example \"sorting \" matches \"Sorting\"); keep rejecting a topic that is really different (for example \"Sorting Algorithms\" vs \"Graphs\"). 2) Allow a tiny float rounding margin in the share-sum check (1.0 plus or minus 0.1, with an extra 1e-9) so 0.6 + 0.3 is accepted. Tests: \"sorting \" vs \"Sorting\" is accepted; a really different topic still gives 502; shares 0.6 + 0.3 are accepted. Do NOT remove or weaken any existing assertion.",
+  "tests_may_change": true,
+  "llm_usage": {
+    "requests": 2,
+    "prompt_tokens": null,
+    "output_tokens": null,
+    "total_tokens": null,
+    "attempts": 2,
+    "duration_seconds": 39.7,
+    "waited_seconds": 30.0,
+    "error": "503"
+  },
+  "regression_tests": [],
+  "regression_owners": {},
+  "regression_runs": [],
+  "regression_not_run": [],
+  "regression_result": null
+}
