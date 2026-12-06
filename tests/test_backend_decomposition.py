@@ -70,6 +70,7 @@ class TestStructuralDecompositionBackend(unittest.TestCase):
             mock_gen.assert_called_once()
             sent_prompt = mock_gen.call_args[0][0]
             self.assertIn("UniqueTextKernelSchedulingAlgorithm", sent_prompt)
+            self.assertIn("Answer with JSON only.", sent_prompt)
 
     def test_valid_json_is_saved_and_returned_by_get(self):
         doc_id = self._create_test_document(status="PARSED", parsed_text="Sample Database Exam")
@@ -160,6 +161,108 @@ class TestStructuralDecompositionBackend(unittest.TestCase):
         with session_factory() as session:
             count = session.query(ExamBlueprint).filter_by(document_id=doc_id).count()
             self.assertEqual(count, 0)
+
+    def test_empty_object_gives_502_and_saves_nothing(self):
+        doc_id = self._create_test_document(status="PARSED")
+        with patch("pilot.app.backend.analysis.generate_text", return_value="{}"):
+            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
+            self.assertEqual(resp.status_code, 502)
+
+        session_factory = self.app.state.session_factory
+        with session_factory() as session:
+            count = session.query(ExamBlueprint).filter_by(document_id=doc_id).count()
+            self.assertEqual(count, 0)
+
+    def test_share_above_1_gives_502_and_saves_nothing(self):
+        doc_id = self._create_test_document(status="PARSED")
+        invalid_share_json = json.dumps({
+            "topics": [{"name": "Sorting", "share": 1.5}],
+            "question_types": ["MULTIPLE_CHOICE"],
+            "questions": [{
+                "summary": "Merge sort complexity",
+                "topic": "Sorting",
+                "question_type": "MULTIPLE_CHOICE",
+                "difficulty": "basic"
+            }],
+            "format_notes": ""
+        })
+        with patch("pilot.app.backend.analysis.generate_text", return_value=invalid_share_json):
+            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
+            self.assertEqual(resp.status_code, 502)
+
+        session_factory = self.app.state.session_factory
+        with session_factory() as session:
+            count = session.query(ExamBlueprint).filter_by(document_id=doc_id).count()
+            self.assertEqual(count, 0)
+
+    def test_shares_summing_to_0_7_give_502(self):
+        doc_id = self._create_test_document(status="PARSED")
+        bad_sum_json = json.dumps({
+            "topics": [
+                {"name": "Trees", "share": 0.4},
+                {"name": "Graphs", "share": 0.3}
+            ],
+            "question_types": ["SHORT_ANSWER"],
+            "questions": [{
+                "summary": "DFS vs BFS",
+                "topic": "Graphs",
+                "question_type": "SHORT_ANSWER",
+                "difficulty": "intermediate"
+            }],
+            "format_notes": ""
+        })
+        with patch("pilot.app.backend.analysis.generate_text", return_value=bad_sum_json):
+            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
+            self.assertEqual(resp.status_code, 502)
+
+        session_factory = self.app.state.session_factory
+        with session_factory() as session:
+            count = session.query(ExamBlueprint).filter_by(document_id=doc_id).count()
+            self.assertEqual(count, 0)
+
+    def test_string_share_gives_502(self):
+        doc_id = self._create_test_document(status="PARSED")
+        string_share_json = json.dumps({
+            "topics": [{"name": "Sorting", "share": "0.5"}],
+            "question_types": ["MULTIPLE_CHOICE"],
+            "questions": [{
+                "summary": "Heap sort",
+                "topic": "Sorting",
+                "question_type": "MULTIPLE_CHOICE",
+                "difficulty": "basic"
+            }],
+            "format_notes": ""
+        })
+        with patch("pilot.app.backend.analysis.generate_text", return_value=string_share_json):
+            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
+            self.assertEqual(resp.status_code, 502)
+
+        session_factory = self.app.state.session_factory
+        with session_factory() as session:
+            count = session.query(ExamBlueprint).filter_by(document_id=doc_id).count()
+            self.assertEqual(count, 0)
+
+    def test_text_longer_than_20000_characters_is_cut_in_the_prompt(self):
+        long_text = "A" * 25000
+        doc_id = self._create_test_document(status="PARSED", parsed_text=long_text)
+        valid_llm_json = json.dumps({
+            "topics": [{"name": "Architecture", "share": 1.0}],
+            "question_types": ["SHORT_ANSWER"],
+            "questions": [{
+                "summary": "Pipelining hazards",
+                "topic": "Architecture",
+                "question_type": "SHORT_ANSWER",
+                "difficulty": "advanced"
+            }],
+            "format_notes": ""
+        })
+
+        with patch("pilot.app.backend.analysis.generate_text", return_value=valid_llm_json) as mock_gen:
+            resp = self.client.post(f"/api/v1/documents/{doc_id}/analysis")
+            self.assertEqual(resp.status_code, 201)
+            sent_prompt = mock_gen.call_args[0][0]
+            self.assertIn("[Note: Document content truncated at 20000 characters.]", sent_prompt)
+            self.assertNotIn("A" * 20001, sent_prompt)
 
     def test_wrong_difficulty_value_gives_502_and_saves_nothing(self):
         doc_id = self._create_test_document(status="PARSED")
