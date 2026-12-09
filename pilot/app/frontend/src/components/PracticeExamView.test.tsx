@@ -1,16 +1,46 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import React from 'react';
 import { PracticeExamView } from './PracticeExamView';
+import { api } from '../services/api';
 
 describe('PracticeExamView', () => {
   const examId = 'exam_77d8e9f';
 
   beforeEach(() => {
     localStorage.clear();
+    vi.restoreAllMocks();
+    vi.spyOn(api, 'getExam').mockResolvedValue({
+      exam_id: 'exam_77d8e9f',
+      title: 'Practice Midterm 1: Computer Systems',
+      total_questions: 2,
+      questions: [
+        {
+          question_id: 'q_1',
+          sequence_order: 1,
+          question_type: 'MULTIPLE_CHOICE',
+          prompt: 'What is the primary function of the Program Counter register?',
+          options: [
+            'Holds current instruction',
+            'Holds address of next instruction',
+            'Stores ALU flags',
+            'Buffers I/O data'
+          ],
+          points: 5
+        },
+        {
+          question_id: 'q_2',
+          sequence_order: 2,
+          question_type: 'SHORT_ANSWER',
+          prompt: 'Explain the difference between spatial and temporal locality.',
+          options: null,
+          points: 10
+        }
+      ]
+    });
   });
 
-  it('renders exam questions and required advisory disclaimer', async () => {
+  it('renders exam questions from the API and required advisory disclaimer', async () => {
     render(<PracticeExamView examId={examId} />);
 
     expect(await screen.findByText('Practice Midterm 1: Computer Systems')).toBeInTheDocument();
