@@ -1,0 +1,22 @@
+--- a/tests/test_backend_generation.py
++++ b/tests/test_backend_generation.py
+@@ -662,14 +662,16 @@
+ 
+     def test_exception_before_generation_ends_in_failed(self):
+         bp_id = self._create_sample_blueprint()
+-        # Simulate an exception in session query or before generation
+-        with patch("json.loads", side_effect=ValueError("Simulated early parsing crash")):
+-            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++        # Simulate an unexpected failure in generation function called by background task
++        with patch("pilot.app.backend.main.generate_exam_questions", side_effect=ValueError("Simulated early parsing crash")):
++            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            self.assertEqual(resp.status_code, 202)
+             job_id = resp.json()["job_id"]
+             status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
+             status_data = status_resp.json()
+             self.assertEqual(status_data["status"], "FAILED")
+             self.assertNotEqual(status_data["status"], "GENERATING")
++            self.assertNotIn("Simulated early parsing crash", status_data["message"])
+ 
+ 
+ if __name__ == "__main__":
