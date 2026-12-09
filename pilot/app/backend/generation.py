@@ -2,7 +2,7 @@ import difflib
 import json
 import re
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from pilot.app.backend.llm_client import generate_text
 
@@ -22,20 +22,34 @@ class GeneratedQuestionItem(BaseModel):
         if self.question_type == "MULTIPLE_CHOICE":
             if not self.options or len(self.options) != 4:
                 raise ValueError("MULTIPLE_CHOICE questions must have exactly 4 options.")
-            if not self.correct_option or not self.correct_option.strip():
+            cleaned_options = [opt.strip() for opt in self.options]
+            if len(set(cleaned_options)) != 4:
+                raise ValueError("MULTIPLE_CHOICE options must all be distinct.")
+            if not self.correct_option or not str(self.correct_option).strip():
                 raise ValueError("MULTIPLE_CHOICE questions must specify a non-empty correct_option.")
-            stripped_correct = self.correct_option.strip()
-            normalized_options = [opt.strip() for opt in self.options]
-            if stripped_correct not in normalized_options:
-                raise ValueError(f"correct_option '{self.correct_option}' must match one of the options.")
+
+            stripped_correct = str(self.correct_option).strip()
+            # Allow letter mapping: A -> index 0, B -> index 1, C -> index 2, D -> index 3
+            letter_map = {"A": 0, "B": 1, "C": 2, "D": 3}
+            upper_key = stripped_correct.upper()
+            if upper_key in letter_map and len(stripped_correct) == 1:
+                self.correct_option = self.options[letter_map[upper_key]]
+            else:
+                matching_idx = None
+                for idx, opt in enumerate(self.options):
+                    if opt.strip().lower() == stripped_correct.lower():
+                        matching_idx = idx
+                        break
+                if matching_idx is not None:
+                    self.correct_option = self.options[matching_idx]
+                else:
+                    raise ValueError(f"correct_option '{self.correct_option}' must match one of the options or letter A-D.")
         elif self.question_type == "SHORT_ANSWER":
-            if not self.model_answer or not self.model_answer.strip():
+            self.options = None
+            self.correct_option = None
+            if not self.model_answer or not str(self.model_answer).strip():
                 raise ValueError("SHORT_ANSWER questions must include a non-empty model_answer.")
         return self
-
-
-class ExamGenerationPayload(BaseModel):
-    questions: List[GeneratedQuestionItem] = Field(..., min_length=5, max_length=5)
 
 
 class GenerationError(Exception):
@@ -80,14 +94,15 @@ def generate_exam_questions(
     source_text: str,
 ) -> Dict[str, Any]:
     """
-    Calls generate_text asking for exactly 5 new questions matching the blueprint,
-    validates response, and filters duplicates using difflib.
+    Calls generate_text requesting novel exam questions matching the blueprint,
+    validates items independently, checks topic membership, and filters duplicates.
     Returns a dict with:
       - accepted_questions: List[GeneratedQuestionItem]
       - dropped_duplicates: int
+      - dropped_invalid: int
     """
-    topics = blueprint.get("topics", [])
-    question_types = blueprint.get("question_types", ["MULTIPLE_CHOICE", "SHORT_ANSWER"])
+    blueprint_topics = blueprint.get("topics", [])
+    valid_topic_names = {t.get("name", "").strip().lower() for t in blueprint_topics if isinstance(t, dict)}
 
     prompt = (
         "You are an expert exam question author. Generate exactly 5 novel practice exam questions "
@@ -109,10 +124,12 @@ def generate_exam_questions(
         '  ]\n'
         "}\n"
         "Rules:\n"
-        "- Exactly 5 questions must be returned.\n"
+        "- Generate 5 questions (output must contain between 3 and 8 questions).\n"
         "- Mirror the blueprint topic shares, question formats, and difficulty levels.\n"
-        "- For MULTIPLE_CHOICE: options must contain exactly 4 distinct choices, and correct_option must match one of the choices.\n"
-        "- For SHORT_ANSWER: options and correct_option should be null, and model_answer must be provided.\n"
+        "- For MULTIPLE_CHOICE: options must contain exactly 4 distinct choices, and correct_option must be the exact text of one option or letter A-D.\n"
+        "- For SHORT_ANSWER: options and correct_option must be null, and model_answer must be provided.\n"
+        "- Points must be an integer (ge 1).\n"
+        "- Topic must match one of the topics declared in the blueprint.\n"
         "- Do NOT copy questions verbatim from the source document text; formulate original questions.\n\n"
         f"Blueprint taxonomy:\n{json.dumps(blueprint, indent=2)}\n\n"
         f"Source document text:\n{source_text[:15000]}"
@@ -129,21 +146,35 @@ def generate_exam_questions(
     except Exception as exc:
         raise GenerationError(f"Failed to parse LLM response as JSON: {exc}") from exc
 
-    try:
-        validated = ExamGenerationPayload.model_validate(parsed_json)
-    except Exception as exc:
-        raise GenerationError(f"Generated questions failed schema validation: {exc}") from exc
+    if not isinstance(parsed_json, dict) or "questions" not in parsed_json or not isinstance(parsed_json["questions"], list):
+        raise GenerationError("Invalid JSON payload structure: missing questions list.")
+
+    raw_question_list = parsed_json["questions"]
+    if not (3 <= len(raw_question_list) <= 8):
+        raise GenerationError(f"Expected between 3 and 8 questions, received {len(raw_question_list)}.")
 
     accepted_questions: List[GeneratedQuestionItem] = []
     dropped_duplicates = 0
+    dropped_invalid = 0
 
-    for q in validated.questions:
-        if is_verbatim_duplicate(q.prompt, source_text, threshold=0.8):
+    for raw_q in raw_question_list:
+        try:
+            validated_item = GeneratedQuestionItem.model_validate(raw_q)
+        except (ValidationError, Exception):
+            dropped_invalid += 1
+            continue
+
+        if valid_topic_names and validated_item.topic.strip().lower() not in valid_topic_names:
+            dropped_invalid += 1
+            continue
+
+        if is_verbatim_duplicate(validated_item.prompt, source_text, threshold=0.8):
             dropped_duplicates += 1
         else:
-            accepted_questions.append(q)
+            accepted_questions.append(validated_item)
 
     return {
         "accepted_questions": accepted_questions,
         "dropped_duplicates": dropped_duplicates,
+        "dropped_invalid": dropped_invalid,
     }

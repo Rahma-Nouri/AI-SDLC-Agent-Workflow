@@ -28,6 +28,8 @@ if HAVE_SQLALCHEMY and Base is not None:
         points = Column(Integer, nullable=False, default=10)
         correct_option = Column(String(255), nullable=True)
         model_answer = Column(Text, nullable=True)
+        topic = Column(String(100), nullable=True)
+        difficulty = Column(String(20), nullable=True)
         created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
         exam = relationship("GeneratedExam", foreign_keys=[exam_id])
@@ -43,6 +45,8 @@ else:
             points: int = 10,
             correct_option: str = None,
             model_answer: str = None,
+            topic: str = None,
+            difficulty: str = None,
             question_id: str = None,
             created_at: datetime = None,
         ):
@@ -55,4 +59,6 @@ else:
             self.points = points
             self.correct_option = correct_option
             self.model_answer = model_answer
+            self.topic = topic
+            self.difficulty = difficulty
             self.created_at = created_at or datetime.now(timezone.utc)

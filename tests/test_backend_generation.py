@@ -148,6 +148,7 @@ class TestExamGenerationPipeline(unittest.TestCase):
             self.assertEqual(status_data["status"], "READY")
             self.assertEqual(status_data["questions_ready"], 5)
             self.assertEqual(status_data["dropped_duplicates"], 0)
+            self.assertEqual(status_data["dropped_invalid"], 0)
 
             # Retrieve exam in frontend shape
             exam_resp = self.client.get(f"/api/v1/exams/{job_id}")
@@ -167,6 +168,14 @@ class TestExamGenerationPipeline(unittest.TestCase):
             raw_text_response = exam_resp.text
             self.assertNotIn("correct_option", raw_text_response)
             self.assertNotIn("model_answer", raw_text_response)
+
+            # Validate topic and difficulty persisted in DB
+            session_factory = self.app.state.session_factory
+            with session_factory() as session:
+                db_qs = session.query(ExamQuestion).filter_by(exam_id=job_id).order_by(ExamQuestion.sequence_order).all()
+                self.assertEqual(len(db_qs), 5)
+                self.assertEqual(db_qs[0].topic, "Virtual Memory")
+                self.assertEqual(db_qs[0].difficulty, "intermediate")
 
     def test_answers_never_appear_in_exam_detail(self):
         bp_id = self._create_sample_blueprint()
@@ -238,7 +247,6 @@ class TestExamGenerationPipeline(unittest.TestCase):
         source = "Question 1: Explain LRU cache replacement in operating systems."
         bp_id = self._create_sample_blueprint(source_text=source)
 
-        # Question 1 is almost identical to the source line (> 80% similar)
         mock_payload = json.dumps({
             "questions": [
                 {
@@ -303,6 +311,7 @@ class TestExamGenerationPipeline(unittest.TestCase):
             self.assertEqual(status_data["status"], "READY")
             self.assertEqual(status_data["questions_ready"], 4)
             self.assertEqual(status_data["dropped_duplicates"], 1)
+            self.assertEqual(status_data["dropped_invalid"], 0)
 
     def test_all_questions_duplicates_results_in_status_failed(self):
         source = "Explain LRU cache replacement in operating systems."
@@ -371,11 +380,296 @@ class TestExamGenerationPipeline(unittest.TestCase):
     def test_difflib_similarity_checker(self):
         source = "Describe the function of the Program Counter in computer architecture."
         exact = "Describe the function of the Program Counter in computer architecture."
-        rephrased = "What is the main role of the Program Counter register in the CPU architecture?"
         different = "Calculate the page table size given a 32-bit virtual address."
 
         self.assertTrue(is_verbatim_duplicate(exact, source))
         self.assertFalse(is_verbatim_duplicate(different, source))
+
+    def test_four_and_six_questions_accepted(self):
+        bp_id = self._create_sample_blueprint()
+        # Test 4 questions payload
+        four_payload = json.dumps({
+            "questions": [
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": f"Novel question {i}?",
+                    "options": None,
+                    "correct_option": None,
+                    "model_answer": f"Answer {i}",
+                    "difficulty": "basic",
+                    "topic": "Memory Management",
+                    "points": 10,
+                }
+                for i in range(4)
+            ]
+        })
+        with patch("pilot.app.backend.generation.generate_text", return_value=four_payload):
+            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
+            job_id = resp.json()["job_id"]
+            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
+            self.assertEqual(status_resp.json()["status"], "READY")
+            self.assertEqual(status_resp.json()["questions_ready"], 4)
+
+        # Test 6 questions payload
+        six_payload = json.dumps({
+            "questions": [
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": f"Another question {i}?",
+                    "options": None,
+                    "correct_option": None,
+                    "model_answer": f"Answer {i}",
+                    "difficulty": "intermediate",
+                    "topic": "Virtual Memory",
+                    "points": 5,
+                }
+                for i in range(6)
+            ]
+        })
+        with patch("pilot.app.backend.generation.generate_text", return_value=six_payload):
+            resp2 = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
+            job_id2 = resp2.json()["job_id"]
+            status_resp2 = self.client.get(f"/api/v1/exams/{job_id2}/status")
+            self.assertEqual(status_resp2.json()["status"], "READY")
+            self.assertEqual(status_resp2.json()["questions_ready"], 6)
+
+    def test_one_invalid_question_dropped_and_rest_saved(self):
+        bp_id = self._create_sample_blueprint()
+        mixed_payload = json.dumps({
+            "questions": [
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Valid prompt 1",
+                    "model_answer": "Answer 1",
+                    "difficulty": "basic",
+                    "topic": "Virtual Memory",
+                    "points": 10,
+                },
+                {
+                    "question_type": "MULTIPLE_CHOICE",
+                    # Invalid: only 2 options instead of 4
+                    "prompt": "Broken question with 2 options",
+                    "options": ["Opt1", "Opt2"],
+                    "correct_option": "Opt1",
+                    "difficulty": "basic",
+                    "topic": "Virtual Memory",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Valid prompt 2",
+                    "model_answer": "Answer 2",
+                    "difficulty": "intermediate",
+                    "topic": "Memory Management",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Valid prompt 3",
+                    "model_answer": "Answer 3",
+                    "difficulty": "basic",
+                    "topic": "Virtual Memory",
+                    "points": 10,
+                },
+            ]
+        })
+        with patch("pilot.app.backend.generation.generate_text", return_value=mixed_payload):
+            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
+            job_id = resp.json()["job_id"]
+            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
+            status_data = status_resp.json()
+            self.assertEqual(status_data["status"], "READY")
+            self.assertEqual(status_data["questions_ready"], 3)
+            self.assertEqual(status_data["dropped_invalid"], 1)
+
+    def test_letter_b_becomes_option_text(self):
+        bp_id = self._create_sample_blueprint()
+        payload = json.dumps({
+            "questions": [
+                {
+                    "question_type": "MULTIPLE_CHOICE",
+                    "prompt": "Choose the correct option letter",
+                    "options": ["Option One", "Option Two", "Option Three", "Option Four"],
+                    "correct_option": "B",
+                    "difficulty": "intermediate",
+                    "topic": "Memory Management",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Short q1",
+                    "model_answer": "A1",
+                    "difficulty": "basic",
+                    "topic": "Memory Management",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Short q2",
+                    "model_answer": "A2",
+                    "difficulty": "basic",
+                    "topic": "Memory Management",
+                    "points": 10,
+                },
+            ]
+        })
+        with patch("pilot.app.backend.generation.generate_text", return_value=payload):
+            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
+            job_id = resp.json()["job_id"]
+            session_factory = self.app.state.session_factory
+            with session_factory() as session:
+                mc_q = session.query(ExamQuestion).filter_by(exam_id=job_id, sequence_order=1).first()
+                self.assertIsNotNone(mc_q)
+                self.assertEqual(mc_q.correct_option, "Option Two")
+
+    def test_short_answer_with_options_saved_with_null(self):
+        bp_id = self._create_sample_blueprint()
+        payload = json.dumps({
+            "questions": [
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Short answer that LLM gave extraneous options to",
+                    "options": ["Opt1", "Opt2", "Opt3", "Opt4"],
+                    "correct_option": "Opt1",
+                    "model_answer": "Model answer here",
+                    "difficulty": "basic",
+                    "topic": "Virtual Memory",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Second short question",
+                    "model_answer": "Ans 2",
+                    "difficulty": "basic",
+                    "topic": "Virtual Memory",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Third short question",
+                    "model_answer": "Ans 3",
+                    "difficulty": "basic",
+                    "topic": "Virtual Memory",
+                    "points": 10,
+                },
+            ]
+        })
+        with patch("pilot.app.backend.generation.generate_text", return_value=payload):
+            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
+            job_id = resp.json()["job_id"]
+            session_factory = self.app.state.session_factory
+            with session_factory() as session:
+                q = session.query(ExamQuestion).filter_by(exam_id=job_id, sequence_order=1).first()
+                self.assertIsNotNone(q)
+                self.assertIsNone(q.options_json)
+                self.assertIsNone(q.correct_option)
+
+    def test_duplicate_options_in_multiple_choice_rejected(self):
+        bp_id = self._create_sample_blueprint()
+        payload = json.dumps({
+            "questions": [
+                {
+                    "question_type": "MULTIPLE_CHOICE",
+                    "prompt": "MC with duplicate options",
+                    "options": ["SameOption", "SameOption", "Other1", "Other2"],
+                    "correct_option": "SameOption",
+                    "difficulty": "basic",
+                    "topic": "Memory Management",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Short q1",
+                    "model_answer": "A1",
+                    "difficulty": "basic",
+                    "topic": "Memory Management",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Short q2",
+                    "model_answer": "A2",
+                    "difficulty": "basic",
+                    "topic": "Memory Management",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Short q3",
+                    "model_answer": "A3",
+                    "difficulty": "basic",
+                    "topic": "Memory Management",
+                    "points": 10,
+                },
+            ]
+        })
+        with patch("pilot.app.backend.generation.generate_text", return_value=payload):
+            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
+            job_id = resp.json()["job_id"]
+            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
+            status_data = status_resp.json()
+            self.assertEqual(status_data["status"], "READY")
+            self.assertEqual(status_data["dropped_invalid"], 1)
+            self.assertEqual(status_data["questions_ready"], 3)
+
+    def test_unknown_topic_question_dropped(self):
+        bp_id = self._create_sample_blueprint()
+        # Blueprint only has 'Memory Management' and 'Virtual Memory'
+        payload = json.dumps({
+            "questions": [
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Question on unknown topic",
+                    "model_answer": "Answer",
+                    "difficulty": "basic",
+                    "topic": "Quantum Computing",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Valid topic question 1",
+                    "model_answer": "Answer 1",
+                    "difficulty": "basic",
+                    "topic": "  memory management  ",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Valid topic question 2",
+                    "model_answer": "Answer 2",
+                    "difficulty": "basic",
+                    "topic": "VIRTUAL MEMORY",
+                    "points": 10,
+                },
+                {
+                    "question_type": "SHORT_ANSWER",
+                    "prompt": "Valid topic question 3",
+                    "model_answer": "Answer 3",
+                    "difficulty": "basic",
+                    "topic": "Virtual Memory",
+                    "points": 10,
+                },
+            ]
+        })
+        with patch("pilot.app.backend.generation.generate_text", return_value=payload):
+            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
+            job_id = resp.json()["job_id"]
+            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
+            status_data = status_resp.json()
+            self.assertEqual(status_data["status"], "READY")
+            self.assertEqual(status_data["dropped_invalid"], 1)
+            self.assertEqual(status_data["questions_ready"], 3)
+
+    def test_exception_before_generation_ends_in_failed(self):
+        bp_id = self._create_sample_blueprint()
+        # Simulate an exception in session query or before generation
+        with patch("json.loads", side_effect=ValueError("Simulated early parsing crash")):
+            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
+            job_id = resp.json()["job_id"]
+            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
+            status_data = status_resp.json()
+            self.assertEqual(status_data["status"], "FAILED")
+            self.assertNotEqual(status_data["status"], "GENERATING")
 
 
 if __name__ == "__main__":

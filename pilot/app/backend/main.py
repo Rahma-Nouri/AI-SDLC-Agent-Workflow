@@ -70,6 +70,7 @@ class ExamStatusResponse(BaseModel):
     message: str
     questions_ready: int
     dropped_duplicates: int
+    dropped_invalid: int = 0
 
 
 class ExamQuestionFrontend(BaseModel):
@@ -106,90 +107,135 @@ def ensure_demo_user(session) -> User:
 
 
 def run_exam_generation_task(exam_id: str, session_factory):
-    with session_factory() as session:
-        exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
-        if not exam:
-            return
+    try:
+        with session_factory() as session:
+            exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
+            if not exam:
+                return
 
-        JOB_PROGRESS[exam_id] = {
-            "status": "GENERATING",
-            "message": "Pipeline running: generating questions from blueprint...",
-            "questions_ready": 0,
-            "dropped_duplicates": 0,
-        }
-
-        blueprint = session.query(ExamBlueprint).filter_by(id=exam.source_blueprint_id).first()
-        if not blueprint:
-            exam.status = "FAILED"
-            session.commit()
             JOB_PROGRESS[exam_id] = {
-                "status": "FAILED",
-                "message": "Source blueprint not found.",
+                "status": "GENERATING",
+                "message": "Pipeline running: generating questions from blueprint...",
                 "questions_ready": 0,
                 "dropped_duplicates": 0,
+                "dropped_invalid": 0,
             }
-            return
 
-        doc = session.query(Document).filter_by(id=blueprint.document_id).first()
-        source_text = doc.parsed_text if (doc and doc.parsed_text) else ""
-
-        try:
-            blueprint_data = json.loads(blueprint.blueprint_json)
-            gen_result = generate_exam_questions(blueprint_data, source_text)
-            accepted_questions = gen_result["accepted_questions"]
-            dropped_duplicates = gen_result["dropped_duplicates"]
-
-            if not accepted_questions:
+            blueprint = session.query(ExamBlueprint).filter_by(id=exam.source_blueprint_id).first()
+            if not blueprint:
                 exam.status = "FAILED"
                 session.commit()
                 JOB_PROGRESS[exam_id] = {
                     "status": "FAILED",
-                    "message": "All generated questions were rejected as verbatim duplicates.",
+                    "message": "Source blueprint not found.",
                     "questions_ready": 0,
-                    "dropped_duplicates": dropped_duplicates,
+                    "dropped_duplicates": 0,
+                    "dropped_invalid": 0,
                 }
                 return
 
-            for idx, q in enumerate(accepted_questions, start=1):
-                q_record = ExamQuestion(
-                    question_id=str(uuid.uuid4()),
-                    exam_id=exam.id,
-                    sequence_order=idx,
-                    question_type=q.question_type,
-                    prompt=q.prompt,
-                    options_json=json.dumps(q.options) if q.options else None,
-                    points=q.points,
-                    correct_option=q.correct_option,
-                    model_answer=q.model_answer,
-                )
-                session.add(q_record)
+            doc = session.query(Document).filter_by(id=blueprint.document_id).first()
+            source_text = doc.parsed_text if (doc and doc.parsed_text) else ""
 
-            exam.status = "READY"
-            session.commit()
-            JOB_PROGRESS[exam_id] = {
-                "status": "READY",
-                "message": "Mock exam questions successfully synthesized.",
-                "questions_ready": len(accepted_questions),
-                "dropped_duplicates": dropped_duplicates,
-            }
-        except GenerationError as exc:
-            exam.status = "FAILED"
-            session.commit()
-            JOB_PROGRESS[exam_id] = {
-                "status": "FAILED",
-                "message": "Question generation pipeline failed: schema or parsing error.",
-                "questions_ready": 0,
-                "dropped_duplicates": 0,
-            }
+            try:
+                blueprint_data = json.loads(blueprint.blueprint_json)
+                gen_result = generate_exam_questions(blueprint_data, source_text)
+                accepted_questions = gen_result["accepted_questions"]
+                dropped_duplicates = gen_result.get("dropped_duplicates", 0)
+                dropped_invalid = gen_result.get("dropped_invalid", 0)
+
+                if not accepted_questions:
+                    exam.status = "FAILED"
+                    session.commit()
+                    JOB_PROGRESS[exam_id] = {
+                        "status": "FAILED",
+                        "message": "All generated questions were rejected as invalid or verbatim duplicates.",
+                        "questions_ready": 0,
+                        "dropped_duplicates": dropped_duplicates,
+                        "dropped_invalid": dropped_invalid,
+                    }
+                    return
+
+                for idx, q in enumerate(accepted_questions, start=1):
+                    q_record = ExamQuestion(
+                        question_id=str(uuid.uuid4()),
+                        exam_id=exam.id,
+                        sequence_order=idx,
+                        question_type=q.question_type,
+                        prompt=q.prompt,
+                        options_json=json.dumps(q.options) if q.options else None,
+                        points=int(q.points),
+                        correct_option=q.correct_option,
+                        model_answer=q.model_answer,
+                        topic=q.topic,
+                        difficulty=q.difficulty,
+                    )
+                    session.add(q_record)
+
+                exam.status = "READY"
+                session.commit()
+                JOB_PROGRESS[exam_id] = {
+                    "status": "READY",
+                    "message": "Mock exam questions successfully synthesized.",
+                    "questions_ready": len(accepted_questions),
+                    "dropped_duplicates": dropped_duplicates,
+                    "dropped_invalid": dropped_invalid,
+                }
+            except GenerationError:
+                exam.status = "FAILED"
+                session.commit()
+                JOB_PROGRESS[exam_id] = {
+                    "status": "FAILED",
+                    "message": "Question generation pipeline failed: schema or parsing error.",
+                    "questions_ready": 0,
+                    "dropped_duplicates": 0,
+                    "dropped_invalid": 0,
+                }
+            except Exception:
+                exam.status = "FAILED"
+                session.commit()
+                JOB_PROGRESS[exam_id] = {
+                    "status": "FAILED",
+                    "message": "Question generation pipeline failed unexpectedly.",
+                    "questions_ready": 0,
+                    "dropped_duplicates": 0,
+                    "dropped_invalid": 0,
+                }
+    except Exception:
+        try:
+            with session_factory() as session:
+                exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
+                if exam:
+                    exam.status = "FAILED"
+                    session.commit()
         except Exception:
-            exam.status = "FAILED"
-            session.commit()
+            pass
+        JOB_PROGRESS[exam_id] = {
+            "status": "FAILED",
+            "message": "Question generation pipeline encountered an unhandled error.",
+            "questions_ready": 0,
+            "dropped_duplicates": 0,
+            "dropped_invalid": 0,
+        }
+    finally:
+        # Guarantee status never remains GENERATING
+        current = JOB_PROGRESS.get(exam_id)
+        if current and current.get("status") == "GENERATING":
             JOB_PROGRESS[exam_id] = {
                 "status": "FAILED",
-                "message": "Question generation pipeline failed unexpectedly.",
+                "message": "Question generation job halted prematurely.",
                 "questions_ready": 0,
                 "dropped_duplicates": 0,
+                "dropped_invalid": 0,
             }
+            try:
+                with session_factory() as session:
+                    exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
+                    if exam and exam.status == "GENERATING":
+                        exam.status = "FAILED"
+                        session.commit()
+            except Exception:
+                pass
 
 
 @asynccontextmanager
@@ -463,6 +509,7 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
                 "message": "Pipeline queued: generating exam questions...",
                 "questions_ready": 0,
                 "dropped_duplicates": 0,
+                "dropped_invalid": 0,
             }
 
             background_tasks.add_task(run_exam_generation_task, exam_id, session_factory)
@@ -490,14 +537,16 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
                 "Exam generation in progress." if exam_status == "GENERATING" else "Exam generation failed."
             )
             msg = progress.get("message", default_msg)
-            dropped = progress.get("dropped_duplicates", 0)
+            dropped_dup = progress.get("dropped_duplicates", 0)
+            dropped_inv = progress.get("dropped_invalid", 0)
 
             return ExamStatusResponse(
                 exam_id=exam.id,
                 status=exam_status,
                 message=msg,
                 questions_ready=q_count,
-                dropped_duplicates=dropped,
+                dropped_duplicates=dropped_dup,
+                dropped_invalid=dropped_inv,
             )
 
     @app.get(
