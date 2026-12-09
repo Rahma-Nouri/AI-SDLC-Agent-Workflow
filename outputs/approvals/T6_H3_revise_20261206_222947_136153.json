@@ -1,0 +1,19 @@
+{
+  "gate": "H3",
+  "task_id": "T6",
+  "branch": "agent/T6-attempt-1",
+  "decision": "revise",
+  "decided_at": "2026-12-06T22:29:02",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "1c9e7de AI-SDLC Backend Agent: [T6] Record the h3 revise report",
+    "0bc2ccf AI-SDLC Backend Agent: [T6] Record the H3 revision request",
+    "629d3e9 AI-SDLC Backend Agent: [T6] Record the independent tests (Claude Testing Agent)",
+    "ba23b07 AI-SDLC Backend Agent: [T6] Record the correction loop report",
+    "e5f6cc0 AI-SDLC Backend Agent: [T6] Record the patch proposal and report",
+    "ad16ee9 AI-SDLC Backend Agent: [T6] Implement the core practice question generation service, exam..."
+  ],
+  "notes": "Good: honest progress states, no answer leak, frontend shape, duplicate check. Make it robust for a real model; keep everything else: 1) Not all-or-nothing: ask for 5 questions but accept 3 to 8; validate each question on its own, drop only the invalid ones and count them (status shows dropped_invalid next to dropped_duplicates); FAILED only if no valid question is left. 2) correct_option: the prompt must say it is the exact text of one option; also accept a letter A-D and convert it to that option's text. 3) Short answer: always save options as null; multiple choice: the 4 options must be different; points must be an integer. 4) Criterion 1: save each question's topic and difficulty in exam_questions (not in the GET response) and drop a question whose topic is not one of the blueprint topics (ignore case and outer spaces); in the report say honestly that the topic distribution is only asked in the prompt, not checked. 5) A job must never stay GENERATING: wrap the whole background task in try/except/finally so any error ends in FAILED with a safe message. Tests: 4 and 6 questions are accepted; one invalid question is dropped and the rest saved; letter \"B\" becomes the option text; short answer with options is saved with null; duplicate options rejected; a question with an unknown topic is dropped; an exception before generation ends FAILED. Do NOT remove or weaken any existing assertion.",
+  "tests_may_change": true
+}

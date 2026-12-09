@@ -1,0 +1,742 @@
+--- a/pilot/app/backend/exams.py
++++ b/pilot/app/backend/exams.py
+@@ -28,6 +28,8 @@
+         points = Column(Integer, nullable=False, default=10)
+         correct_option = Column(String(255), nullable=True)
+         model_answer = Column(Text, nullable=True)
++        topic = Column(String(100), nullable=True)
++        difficulty = Column(String(20), nullable=True)
+         created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+ 
+         exam = relationship("GeneratedExam", foreign_keys=[exam_id])
+@@ -43,6 +45,8 @@
+             points: int = 10,
+             correct_option: str = None,
+             model_answer: str = None,
++            topic: str = None,
++            difficulty: str = None,
+             question_id: str = None,
+             created_at: datetime = None,
+         ):
+@@ -55,4 +59,6 @@
+             self.points = points
+             self.correct_option = correct_option
+             self.model_answer = model_answer
++            self.topic = topic
++            self.difficulty = difficulty
+             self.created_at = created_at or datetime.now(timezone.utc)
+--- a/pilot/app/backend/generation.py
++++ b/pilot/app/backend/generation.py
+@@ -2,7 +2,7 @@
+ import json
+ import re
+ from typing import Any, Dict, List, Literal, Optional
+-from pydantic import BaseModel, Field, model_validator
++from pydantic import BaseModel, Field, ValidationError, model_validator
+ 
+ from pilot.app.backend.llm_client import generate_text
+ 
+@@ -22,20 +22,34 @@
+         if self.question_type == "MULTIPLE_CHOICE":
+             if not self.options or len(self.options) != 4:
+                 raise ValueError("MULTIPLE_CHOICE questions must have exactly 4 options.")
+-            if not self.correct_option or not self.correct_option.strip():
++            cleaned_options = [opt.strip() for opt in self.options]
++            if len(set(cleaned_options)) != 4:
++                raise ValueError("MULTIPLE_CHOICE options must all be distinct.")
++            if not self.correct_option or not str(self.correct_option).strip():
+                 raise ValueError("MULTIPLE_CHOICE questions must specify a non-empty correct_option.")
+-            stripped_correct = self.correct_option.strip()
+-            normalized_options = [opt.strip() for opt in self.options]
+-            if stripped_correct not in normalized_options:
+-                raise ValueError(f"correct_option '{self.correct_option}' must match one of the options.")
++
++            stripped_correct = str(self.correct_option).strip()
++            # Allow letter mapping: A -> index 0, B -> index 1, C -> index 2, D -> index 3
++            letter_map = {"A": 0, "B": 1, "C": 2, "D": 3}
++            upper_key = stripped_correct.upper()
++            if upper_key in letter_map and len(stripped_correct) == 1:
++                self.correct_option = self.options[letter_map[upper_key]]
++            else:
++                matching_idx = None
++                for idx, opt in enumerate(self.options):
++                    if opt.strip().lower() == stripped_correct.lower():
++                        matching_idx = idx
++                        break
++                if matching_idx is not None:
++                    self.correct_option = self.options[matching_idx]
++                else:
++                    raise ValueError(f"correct_option '{self.correct_option}' must match one of the options or letter A-D.")
+         elif self.question_type == "SHORT_ANSWER":
+-            if not self.model_answer or not self.model_answer.strip():
++            self.options = None
++            self.correct_option = None
++            if not self.model_answer or not str(self.model_answer).strip():
+                 raise ValueError("SHORT_ANSWER questions must include a non-empty model_answer.")
+         return self
+-
+-
+-class ExamGenerationPayload(BaseModel):
+-    questions: List[GeneratedQuestionItem] = Field(..., min_length=5, max_length=5)
+ 
+ 
+ class GenerationError(Exception):
+@@ -80,14 +94,15 @@
+     source_text: str,
+ ) -> Dict[str, Any]:
+     """
+-    Calls generate_text asking for exactly 5 new questions matching the blueprint,
+-    validates response, and filters duplicates using difflib.
++    Calls generate_text requesting novel exam questions matching the blueprint,
++    validates items independently, checks topic membership, and filters duplicates.
+     Returns a dict with:
+       - accepted_questions: List[GeneratedQuestionItem]
+       - dropped_duplicates: int
++      - dropped_invalid: int
+     """
+-    topics = blueprint.get("topics", [])
+-    question_types = blueprint.get("question_types", ["MULTIPLE_CHOICE", "SHORT_ANSWER"])
++    blueprint_topics = blueprint.get("topics", [])
++    valid_topic_names = {t.get("name", "").strip().lower() for t in blueprint_topics if isinstance(t, dict)}
+ 
+     prompt = (
+         "You are an expert exam question author. Generate exactly 5 novel practice exam questions "
+@@ -109,10 +124,12 @@
+         '  ]\n'
+         "}\n"
+         "Rules:\n"
+-        "- Exactly 5 questions must be returned.\n"
++        "- Generate 5 questions (output must contain between 3 and 8 questions).\n"
+         "- Mirror the blueprint topic shares, question formats, and difficulty levels.\n"
+-        "- For MULTIPLE_CHOICE: options must contain exactly 4 distinct choices, and correct_option must match one of the choices.\n"
+-        "- For SHORT_ANSWER: options and correct_option should be null, and model_answer must be provided.\n"
++        "- For MULTIPLE_CHOICE: options must contain exactly 4 distinct choices, and correct_option must be the exact text of one option or letter A-D.\n"
++        "- For SHORT_ANSWER: options and correct_option must be null, and model_answer must be provided.\n"
++        "- Points must be an integer (ge 1).\n"
++        "- Topic must match one of the topics declared in the blueprint.\n"
+         "- Do NOT copy questions verbatim from the source document text; formulate original questions.\n\n"
+         f"Blueprint taxonomy:\n{json.dumps(blueprint, indent=2)}\n\n"
+         f"Source document text:\n{source_text[:15000]}"
+@@ -129,21 +146,35 @@
+     except Exception as exc:
+         raise GenerationError(f"Failed to parse LLM response as JSON: {exc}") from exc
+ 
+-    try:
+-        validated = ExamGenerationPayload.model_validate(parsed_json)
+-    except Exception as exc:
+-        raise GenerationError(f"Generated questions failed schema validation: {exc}") from exc
++    if not isinstance(parsed_json, dict) or "questions" not in parsed_json or not isinstance(parsed_json["questions"], list):
++        raise GenerationError("Invalid JSON payload structure: missing questions list.")
++
++    raw_question_list = parsed_json["questions"]
++    if not (3 <= len(raw_question_list) <= 8):
++        raise GenerationError(f"Expected between 3 and 8 questions, received {len(raw_question_list)}.")
+ 
+     accepted_questions: List[GeneratedQuestionItem] = []
+     dropped_duplicates = 0
++    dropped_invalid = 0
+ 
+-    for q in validated.questions:
+-        if is_verbatim_duplicate(q.prompt, source_text, threshold=0.8):
++    for raw_q in raw_question_list:
++        try:
++            validated_item = GeneratedQuestionItem.model_validate(raw_q)
++        except (ValidationError, Exception):
++            dropped_invalid += 1
++            continue
++
++        if valid_topic_names and validated_item.topic.strip().lower() not in valid_topic_names:
++            dropped_invalid += 1
++            continue
++
++        if is_verbatim_duplicate(validated_item.prompt, source_text, threshold=0.8):
+             dropped_duplicates += 1
+         else:
+-            accepted_questions.append(q)
++            accepted_questions.append(validated_item)
+ 
+     return {
+         "accepted_questions": accepted_questions,
+         "dropped_duplicates": dropped_duplicates,
++        "dropped_invalid": dropped_invalid,
+     }
+--- a/pilot/app/backend/main.py
++++ b/pilot/app/backend/main.py
+@@ -70,6 +70,7 @@
+     message: str
+     questions_ready: int
+     dropped_duplicates: int
++    dropped_invalid: int = 0
+ 
+ 
+ class ExamQuestionFrontend(BaseModel):
+@@ -106,90 +107,135 @@
+ 
+ 
+ def run_exam_generation_task(exam_id: str, session_factory):
+-    with session_factory() as session:
+-        exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
+-        if not exam:
+-            return
+-
+-        JOB_PROGRESS[exam_id] = {
+-            "status": "GENERATING",
+-            "message": "Pipeline running: generating questions from blueprint...",
+-            "questions_ready": 0,
+-            "dropped_duplicates": 0,
+-        }
+-
+-        blueprint = session.query(ExamBlueprint).filter_by(id=exam.source_blueprint_id).first()
+-        if not blueprint:
+-            exam.status = "FAILED"
+-            session.commit()
++    try:
++        with session_factory() as session:
++            exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
++            if not exam:
++                return
++
+             JOB_PROGRESS[exam_id] = {
+-                "status": "FAILED",
+-                "message": "Source blueprint not found.",
++                "status": "GENERATING",
++                "message": "Pipeline running: generating questions from blueprint...",
+                 "questions_ready": 0,
+                 "dropped_duplicates": 0,
++                "dropped_invalid": 0,
+             }
+-            return
+-
+-        doc = session.query(Document).filter_by(id=blueprint.document_id).first()
+-        source_text = doc.parsed_text if (doc and doc.parsed_text) else ""
+-
+-        try:
+-            blueprint_data = json.loads(blueprint.blueprint_json)
+-            gen_result = generate_exam_questions(blueprint_data, source_text)
+-            accepted_questions = gen_result["accepted_questions"]
+-            dropped_duplicates = gen_result["dropped_duplicates"]
+-
+-            if not accepted_questions:
++
++            blueprint = session.query(ExamBlueprint).filter_by(id=exam.source_blueprint_id).first()
++            if not blueprint:
+                 exam.status = "FAILED"
+                 session.commit()
+                 JOB_PROGRESS[exam_id] = {
+                     "status": "FAILED",
+-                    "message": "All generated questions were rejected as verbatim duplicates.",
++                    "message": "Source blueprint not found.",
+                     "questions_ready": 0,
+-                    "dropped_duplicates": dropped_duplicates,
++                    "dropped_duplicates": 0,
++                    "dropped_invalid": 0,
+                 }
+                 return
+ 
+-            for idx, q in enumerate(accepted_questions, start=1):
+-                q_record = ExamQuestion(
+-                    question_id=str(uuid.uuid4()),
+-                    exam_id=exam.id,
+-                    sequence_order=idx,
+-                    question_type=q.question_type,
+-                    prompt=q.prompt,
+-                    options_json=json.dumps(q.options) if q.options else None,
+-                    points=q.points,
+-                    correct_option=q.correct_option,
+-                    model_answer=q.model_answer,
+-                )
+-                session.add(q_record)
+-
+-            exam.status = "READY"
+-            session.commit()
+-            JOB_PROGRESS[exam_id] = {
+-                "status": "READY",
+-                "message": "Mock exam questions successfully synthesized.",
+-                "questions_ready": len(accepted_questions),
+-                "dropped_duplicates": dropped_duplicates,
+-            }
+-        except GenerationError as exc:
+-            exam.status = "FAILED"
+-            session.commit()
++            doc = session.query(Document).filter_by(id=blueprint.document_id).first()
++            source_text = doc.parsed_text if (doc and doc.parsed_text) else ""
++
++            try:
++                blueprint_data = json.loads(blueprint.blueprint_json)
++                gen_result = generate_exam_questions(blueprint_data, source_text)
++                accepted_questions = gen_result["accepted_questions"]
++                dropped_duplicates = gen_result.get("dropped_duplicates", 0)
++                dropped_invalid = gen_result.get("dropped_invalid", 0)
++
++                if not accepted_questions:
++                    exam.status = "FAILED"
++                    session.commit()
++                    JOB_PROGRESS[exam_id] = {
++                        "status": "FAILED",
++                        "message": "All generated questions were rejected as invalid or verbatim duplicates.",
++                        "questions_ready": 0,
++                        "dropped_duplicates": dropped_duplicates,
++                        "dropped_invalid": dropped_invalid,
++                    }
++                    return
++
++                for idx, q in enumerate(accepted_questions, start=1):
++                    q_record = ExamQuestion(
++                        question_id=str(uuid.uuid4()),
++                        exam_id=exam.id,
++                        sequence_order=idx,
++                        question_type=q.question_type,
++                        prompt=q.prompt,
++                        options_json=json.dumps(q.options) if q.options else None,
++                        points=int(q.points),
++                        correct_option=q.correct_option,
++                        model_answer=q.model_answer,
++                        topic=q.topic,
++                        difficulty=q.difficulty,
++                    )
++                    session.add(q_record)
++
++                exam.status = "READY"
++                session.commit()
++                JOB_PROGRESS[exam_id] = {
++                    "status": "READY",
++                    "message": "Mock exam questions successfully synthesized.",
++                    "questions_ready": len(accepted_questions),
++                    "dropped_duplicates": dropped_duplicates,
++                    "dropped_invalid": dropped_invalid,
++                }
++            except GenerationError:
++                exam.status = "FAILED"
++                session.commit()
++                JOB_PROGRESS[exam_id] = {
++                    "status": "FAILED",
++                    "message": "Question generation pipeline failed: schema or parsing error.",
++                    "questions_ready": 0,
++                    "dropped_duplicates": 0,
++                    "dropped_invalid": 0,
++                }
++            except Exception:
++                exam.status = "FAILED"
++                session.commit()
++                JOB_PROGRESS[exam_id] = {
++                    "status": "FAILED",
++                    "message": "Question generation pipeline failed unexpectedly.",
++                    "questions_ready": 0,
++                    "dropped_duplicates": 0,
++                    "dropped_invalid": 0,
++                }
++    except Exception:
++        try:
++            with session_factory() as session:
++                exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
++                if exam:
++                    exam.status = "FAILED"
++                    session.commit()
++        except Exception:
++            pass
++        JOB_PROGRESS[exam_id] = {
++            "status": "FAILED",
++            "message": "Question generation pipeline encountered an unhandled error.",
++            "questions_ready": 0,
++            "dropped_duplicates": 0,
++            "dropped_invalid": 0,
++        }
++    finally:
++        # Guarantee status never remains GENERATING
++        current = JOB_PROGRESS.get(exam_id)
++        if current and current.get("status") == "GENERATING":
+             JOB_PROGRESS[exam_id] = {
+                 "status": "FAILED",
+-                "message": "Question generation pipeline failed: schema or parsing error.",
++                "message": "Question generation job halted prematurely.",
+                 "questions_ready": 0,
+                 "dropped_duplicates": 0,
++                "dropped_invalid": 0,
+             }
+-        except Exception:
+-            exam.status = "FAILED"
+-            session.commit()
+-            JOB_PROGRESS[exam_id] = {
+-                "status": "FAILED",
+-                "message": "Question generation pipeline failed unexpectedly.",
+-                "questions_ready": 0,
+-                "dropped_duplicates": 0,
+-            }
++            try:
++                with session_factory() as session:
++                    exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
++                    if exam and exam.status == "GENERATING":
++                        exam.status = "FAILED"
++                        session.commit()
++            except Exception:
++                pass
+ 
+ 
+ @asynccontextmanager
+@@ -463,6 +509,7 @@
+                 "message": "Pipeline queued: generating exam questions...",
+                 "questions_ready": 0,
+                 "dropped_duplicates": 0,
++                "dropped_invalid": 0,
+             }
+ 
+             background_tasks.add_task(run_exam_generation_task, exam_id, session_factory)
+@@ -490,14 +537,16 @@
+                 "Exam generation in progress." if exam_status == "GENERATING" else "Exam generation failed."
+             )
+             msg = progress.get("message", default_msg)
+-            dropped = progress.get("dropped_duplicates", 0)
++            dropped_dup = progress.get("dropped_duplicates", 0)
++            dropped_inv = progress.get("dropped_invalid", 0)
+ 
+             return ExamStatusResponse(
+                 exam_id=exam.id,
+                 status=exam_status,
+                 message=msg,
+                 questions_ready=q_count,
+-                dropped_duplicates=dropped,
++                dropped_duplicates=dropped_dup,
++                dropped_invalid=dropped_inv,
+             )
+ 
+     @app.get(
+--- a/tests/test_backend_generation.py
++++ b/tests/test_backend_generation.py
+@@ -148,6 +148,7 @@
+             self.assertEqual(status_data["status"], "READY")
+             self.assertEqual(status_data["questions_ready"], 5)
+             self.assertEqual(status_data["dropped_duplicates"], 0)
++            self.assertEqual(status_data["dropped_invalid"], 0)
+ 
+             # Retrieve exam in frontend shape
+             exam_resp = self.client.get(f"/api/v1/exams/{job_id}")
+@@ -168,6 +169,14 @@
+             self.assertNotIn("correct_option", raw_text_response)
+             self.assertNotIn("model_answer", raw_text_response)
+ 
++            # Validate topic and difficulty persisted in DB
++            session_factory = self.app.state.session_factory
++            with session_factory() as session:
++                db_qs = session.query(ExamQuestion).filter_by(exam_id=job_id).order_by(ExamQuestion.sequence_order).all()
++                self.assertEqual(len(db_qs), 5)
++                self.assertEqual(db_qs[0].topic, "Virtual Memory")
++                self.assertEqual(db_qs[0].difficulty, "intermediate")
++
+     def test_answers_never_appear_in_exam_detail(self):
+         bp_id = self._create_sample_blueprint()
+         mock_payload = json.dumps({
+@@ -238,7 +247,6 @@
+         source = "Question 1: Explain LRU cache replacement in operating systems."
+         bp_id = self._create_sample_blueprint(source_text=source)
+ 
+-        # Question 1 is almost identical to the source line (> 80% similar)
+         mock_payload = json.dumps({
+             "questions": [
+                 {
+@@ -303,6 +311,7 @@
+             self.assertEqual(status_data["status"], "READY")
+             self.assertEqual(status_data["questions_ready"], 4)
+             self.assertEqual(status_data["dropped_duplicates"], 1)
++            self.assertEqual(status_data["dropped_invalid"], 0)
+ 
+     def test_all_questions_duplicates_results_in_status_failed(self):
+         source = "Explain LRU cache replacement in operating systems."
+@@ -371,12 +380,297 @@
+     def test_difflib_similarity_checker(self):
+         source = "Describe the function of the Program Counter in computer architecture."
+         exact = "Describe the function of the Program Counter in computer architecture."
+-        rephrased = "What is the main role of the Program Counter register in the CPU architecture?"
+         different = "Calculate the page table size given a 32-bit virtual address."
+ 
+         self.assertTrue(is_verbatim_duplicate(exact, source))
+         self.assertFalse(is_verbatim_duplicate(different, source))
+ 
++    def test_four_and_six_questions_accepted(self):
++        bp_id = self._create_sample_blueprint()
++        # Test 4 questions payload
++        four_payload = json.dumps({
++            "questions": [
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": f"Novel question {i}?",
++                    "options": None,
++                    "correct_option": None,
++                    "model_answer": f"Answer {i}",
++                    "difficulty": "basic",
++                    "topic": "Memory Management",
++                    "points": 10,
++                }
++                for i in range(4)
++            ]
++        })
++        with patch("pilot.app.backend.generation.generate_text", return_value=four_payload):
++            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            job_id = resp.json()["job_id"]
++            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
++            self.assertEqual(status_resp.json()["status"], "READY")
++            self.assertEqual(status_resp.json()["questions_ready"], 4)
++
++        # Test 6 questions payload
++        six_payload = json.dumps({
++            "questions": [
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": f"Another question {i}?",
++                    "options": None,
++                    "correct_option": None,
++                    "model_answer": f"Answer {i}",
++                    "difficulty": "intermediate",
++                    "topic": "Virtual Memory",
++                    "points": 5,
++                }
++                for i in range(6)
++            ]
++        })
++        with patch("pilot.app.backend.generation.generate_text", return_value=six_payload):
++            resp2 = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            job_id2 = resp2.json()["job_id"]
++            status_resp2 = self.client.get(f"/api/v1/exams/{job_id2}/status")
++            self.assertEqual(status_resp2.json()["status"], "READY")
++            self.assertEqual(status_resp2.json()["questions_ready"], 6)
++
++    def test_one_invalid_question_dropped_and_rest_saved(self):
++        bp_id = self._create_sample_blueprint()
++        mixed_payload = json.dumps({
++            "questions": [
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Valid prompt 1",
++                    "model_answer": "Answer 1",
++                    "difficulty": "basic",
++                    "topic": "Virtual Memory",
++                    "points": 10,
++                },
++                {
++                    "question_type": "MULTIPLE_CHOICE",
++                    # Invalid: only 2 options instead of 4
++                    "prompt": "Broken question with 2 options",
++                    "options": ["Opt1", "Opt2"],
++                    "correct_option": "Opt1",
++                    "difficulty": "basic",
++                    "topic": "Virtual Memory",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Valid prompt 2",
++                    "model_answer": "Answer 2",
++                    "difficulty": "intermediate",
++                    "topic": "Memory Management",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Valid prompt 3",
++                    "model_answer": "Answer 3",
++                    "difficulty": "basic",
++                    "topic": "Virtual Memory",
++                    "points": 10,
++                },
++            ]
++        })
++        with patch("pilot.app.backend.generation.generate_text", return_value=mixed_payload):
++            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            job_id = resp.json()["job_id"]
++            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
++            status_data = status_resp.json()
++            self.assertEqual(status_data["status"], "READY")
++            self.assertEqual(status_data["questions_ready"], 3)
++            self.assertEqual(status_data["dropped_invalid"], 1)
++
++    def test_letter_b_becomes_option_text(self):
++        bp_id = self._create_sample_blueprint()
++        payload = json.dumps({
++            "questions": [
++                {
++                    "question_type": "MULTIPLE_CHOICE",
++                    "prompt": "Choose the correct option letter",
++                    "options": ["Option One", "Option Two", "Option Three", "Option Four"],
++                    "correct_option": "B",
++                    "difficulty": "intermediate",
++                    "topic": "Memory Management",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Short q1",
++                    "model_answer": "A1",
++                    "difficulty": "basic",
++                    "topic": "Memory Management",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Short q2",
++                    "model_answer": "A2",
++                    "difficulty": "basic",
++                    "topic": "Memory Management",
++                    "points": 10,
++                },
++            ]
++        })
++        with patch("pilot.app.backend.generation.generate_text", return_value=payload):
++            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            job_id = resp.json()["job_id"]
++            session_factory = self.app.state.session_factory
++            with session_factory() as session:
++                mc_q = session.query(ExamQuestion).filter_by(exam_id=job_id, sequence_order=1).first()
++                self.assertIsNotNone(mc_q)
++                self.assertEqual(mc_q.correct_option, "Option Two")
++
++    def test_short_answer_with_options_saved_with_null(self):
++        bp_id = self._create_sample_blueprint()
++        payload = json.dumps({
++            "questions": [
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Short answer that LLM gave extraneous options to",
++                    "options": ["Opt1", "Opt2", "Opt3", "Opt4"],
++                    "correct_option": "Opt1",
++                    "model_answer": "Model answer here",
++                    "difficulty": "basic",
++                    "topic": "Virtual Memory",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Second short question",
++                    "model_answer": "Ans 2",
++                    "difficulty": "basic",
++                    "topic": "Virtual Memory",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Third short question",
++                    "model_answer": "Ans 3",
++                    "difficulty": "basic",
++                    "topic": "Virtual Memory",
++                    "points": 10,
++                },
++            ]
++        })
++        with patch("pilot.app.backend.generation.generate_text", return_value=payload):
++            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            job_id = resp.json()["job_id"]
++            session_factory = self.app.state.session_factory
++            with session_factory() as session:
++                q = session.query(ExamQuestion).filter_by(exam_id=job_id, sequence_order=1).first()
++                self.assertIsNotNone(q)
++                self.assertIsNone(q.options_json)
++                self.assertIsNone(q.correct_option)
++
++    def test_duplicate_options_in_multiple_choice_rejected(self):
++        bp_id = self._create_sample_blueprint()
++        payload = json.dumps({
++            "questions": [
++                {
++                    "question_type": "MULTIPLE_CHOICE",
++                    "prompt": "MC with duplicate options",
++                    "options": ["SameOption", "SameOption", "Other1", "Other2"],
++                    "correct_option": "SameOption",
++                    "difficulty": "basic",
++                    "topic": "Memory Management",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Short q1",
++                    "model_answer": "A1",
++                    "difficulty": "basic",
++                    "topic": "Memory Management",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Short q2",
++                    "model_answer": "A2",
++                    "difficulty": "basic",
++                    "topic": "Memory Management",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Short q3",
++                    "model_answer": "A3",
++                    "difficulty": "basic",
++                    "topic": "Memory Management",
++                    "points": 10,
++                },
++            ]
++        })
++        with patch("pilot.app.backend.generation.generate_text", return_value=payload):
++            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            job_id = resp.json()["job_id"]
++            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
++            status_data = status_resp.json()
++            self.assertEqual(status_data["status"], "READY")
++            self.assertEqual(status_data["dropped_invalid"], 1)
++            self.assertEqual(status_data["questions_ready"], 3)
++
++    def test_unknown_topic_question_dropped(self):
++        bp_id = self._create_sample_blueprint()
++        # Blueprint only has 'Memory Management' and 'Virtual Memory'
++        payload = json.dumps({
++            "questions": [
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Question on unknown topic",
++                    "model_answer": "Answer",
++                    "difficulty": "basic",
++                    "topic": "Quantum Computing",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Valid topic question 1",
++                    "model_answer": "Answer 1",
++                    "difficulty": "basic",
++                    "topic": "  memory management  ",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Valid topic question 2",
++                    "model_answer": "Answer 2",
++                    "difficulty": "basic",
++                    "topic": "VIRTUAL MEMORY",
++                    "points": 10,
++                },
++                {
++                    "question_type": "SHORT_ANSWER",
++                    "prompt": "Valid topic question 3",
++                    "model_answer": "Answer 3",
++                    "difficulty": "basic",
++                    "topic": "Virtual Memory",
++                    "points": 10,
++                },
++            ]
++        })
++        with patch("pilot.app.backend.generation.generate_text", return_value=payload):
++            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            job_id = resp.json()["job_id"]
++            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
++            status_data = status_resp.json()
++            self.assertEqual(status_data["status"], "READY")
++            self.assertEqual(status_data["dropped_invalid"], 1)
++            self.assertEqual(status_data["questions_ready"], 3)
++
++    def test_exception_before_generation_ends_in_failed(self):
++        bp_id = self._create_sample_blueprint()
++        # Simulate an exception in session query or before generation
++        with patch("json.loads", side_effect=ValueError("Simulated early parsing crash")):
++            resp = self.client.post("/api/v1/exams/generate", json={"source_blueprint_id": bp_id})
++            job_id = resp.json()["job_id"]
++            status_resp = self.client.get(f"/api/v1/exams/{job_id}/status")
++            status_data = status_resp.json()
++            self.assertEqual(status_data["status"], "FAILED")
++            self.assertNotEqual(status_data["status"], "GENERATING")
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

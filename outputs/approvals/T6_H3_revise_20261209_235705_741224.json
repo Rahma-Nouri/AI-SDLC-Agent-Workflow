@@ -1,0 +1,25 @@
+{
+  "gate": "H3",
+  "task_id": "T6",
+  "branch": "agent/T6-attempt-1",
+  "decision": "revise",
+  "decided_at": "2026-12-09T23:56:48",
+  "latest_tests": "failed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "1874425 AI-SDLC Backend Agent: [T6] Record the h3 revise report",
+    "3f9c0f8 AI-SDLC Backend Agent: [T6] Record the revision proposal and report",
+    "7ead4e8 AI-SDLC Backend Agent: [T6] H3 revision: Updated question generation pipeline to be resilient...",
+    "d8274bf AI-SDLC Backend Agent: [T6] Record the H3 revision request",
+    "83c5f8d AI-SDLC Backend Agent: [T6] Record the h3 revise report",
+    "ac18bec AI-SDLC Backend Agent: [T6] Record the H3 revision request",
+    "1c9e7de AI-SDLC Backend Agent: [T6] Record the h3 revise report",
+    "0bc2ccf AI-SDLC Backend Agent: [T6] Record the H3 revision request",
+    "629d3e9 AI-SDLC Backend Agent: [T6] Record the independent tests (Claude Testing Agent)",
+    "ba23b07 AI-SDLC Backend Agent: [T6] Record the correction loop report",
+    "e5f6cc0 AI-SDLC Backend Agent: [T6] Record the patch proposal and report",
+    "ad16ee9 AI-SDLC Backend Agent: [T6] Implement the core practice question generation service, exam..."
+  ],
+  "notes": "Revision 1 is good; keep all code and all other tests unchanged. Only one test fails: test_exception_before_generation_ends_in_failed patches json.loads globally, which also breaks FastAPI request parsing and the test client (ValueError in starlette request.json), so the request never reaches the endpoint. Fix only this test: do not patch any global function like json.loads; instead patch only the function that the background task calls (for example generate_exam as imported in main.py, or the blueprint loading inside the background task) so it raises ValueError, then assert that POST returns 202, the job ends with status FAILED, and the message does not contain the error text. Do NOT remove or weaken any other assertion.",
+  "tests_may_change": true
+}

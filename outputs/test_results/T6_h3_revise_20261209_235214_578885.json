@@ -1,0 +1,128 @@
+{
+  "task_id": "T6",
+  "branch": "agent/T6-attempt-1",
+  "tests_generated": [
+    "tests/test_backend_generation.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_generation.py"
+  ],
+  "environment": [
+    {
+      "status": "ready",
+      "python": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe",
+      "packages": [
+        "SQLAlchemy>=2.0.0",
+        "fastapi==0.165.2",
+        "google-genai==2.29.0",
+        "pypdf>=4.0.0",
+        "pytest==9.1.1",
+        "python-dotenv==1.2.4",
+        "python-multipart==0.0.34",
+        "reportlab>=4.0.0",
+        "uvicorn==0.55.0"
+      ],
+      "installed_now": false,
+      "detail": "Packages unchanged since the last approval."
+    }
+  ],
+  "validation": [
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/generation.py",
+      "line": 5,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/main.py",
+      "line": 11,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "criteria_no_test",
+      "file": "outputs/proposed_changes/T6_backend_revise1_20261209_235127_479484_report.json",
+      "line": 1,
+      "message": "criterion 1 'LLM pipeline generates mock exams mirroring source topic dis': addressed, but the evidence names no existing test"
+    },
+    {
+      "check": "criteria_no_test",
+      "file": "outputs/proposed_changes/T6_backend_revise1_20261209_235127_479484_report.json",
+      "line": 2,
+      "message": "criterion 2 'Automated text-similarity check validates that generated que': addressed, but the evidence names no existing test"
+    },
+    {
+      "check": "criteria_no_test",
+      "file": "outputs/proposed_changes/T6_backend_revise1_20261209_235127_479484_report.json",
+      "line": 3,
+      "message": "criterion 3 'Generation progress indicators report pipeline status to pre': addressed, but the evidence names no existing test"
+    }
+  ],
+  "runs": [
+    {
+      "attempt": 1,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_generation.py -q -p no:cacheprovider",
+      "exit_code": 1,
+      "passed": false,
+      "output_tail": ".....F.........                                                          [100%]\n================================== FAILURES ===================================\n_ TestExamGenerationPipeline.test_exception_before_generation_ends_in_failed __\n\nself = <test_backend_generation.TestExamGenerationPipeline testMethod=test_exception_before_generation_ends_in_failed>\n\n    def test_exception_before_generation_ends_in_failed(self):\n        bp_id = self._create_sample_blueprint()\n        # Simulate an exception in session query or before generation\n        with patch(\"json.loads\", side_effect=ValueError(\"Simulated early parsing crash\")):\n            resp = self.client.post(\"/api/v1/exams/generate\", json={\"source_blueprint_id\": bp_id})\n>           job_id = resp.json()[\"job_id\"]\n                     ^^^^^^^^^^^\n\ntests\\test_backend_generation.py:668: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\n.venv\\Lib\\site-packages\\httpx\\_models.py:832: in json\n    return jsonlib.loads(self.content, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n..\\..\\..\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\unittest\\mock.py:1176: in __call__\n    return self._mock_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n..\\..\\..\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\unittest\\mock.py:1180: in _mock_call\n    return self._execute_mock_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n..\\..\\..\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\unittest\\mock.py:1241: in _execute_mock_call\n    raise effect\n.venv\\Lib\\site-packages\\fastapi\\routing.py:485: in app\n    json_body = await request.json()\n                ^^^^^^^^^^^^^^^^^^^^\n.venv\\Lib\\site-packages\\starlette\\requests.py:267: in json\n    self._json = json.loads(body)\n                 ^^^^^^^^^^^^^^^^\n..\\..\\..\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\unittest\\mock.py:1176: in __call__\n    return self._mock_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n..\\..\\..\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\unittest\\mock.py:1180: in _mock_call\n    return self._execute_mock_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\n\nself = <MagicMock name='loads' id='3144895951072'>\nargs = (b'{\"source_blueprint_id\":\"14876d23-1f39-44eb-a0f1-60f4d3237e34\"}',)\nkwargs = {}\n\n    def _execute_mock_call(self, /, *args, **kwargs):\n        # separate from _increment_mock_call so that awaited functions are\n        # executed separately from their call, also AsyncMock overrides this method\n    \n        effect = self.side_effect\n        if effect is not None:\n            if _is_exception(effect):\n>               raise effect\nE               ValueError: Simulated early parsing crash\n\n..\\..\\..\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\unittest\\mock.py:1241: ValueError\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ===========================\nFAILED tests/test_backend_generation.py::TestExamGenerationPipeline::test_exception_before_generation_ends_in_failed\n1 failed, 14 passed, 1 warning in 5.61s\n"
+    }
+  ],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "committed",
+      "detail": "Updated question generation pipeline to be resilient against realistic LLM variances: questions payload now accepts 3 to 8 items, validates questions independently, drops invalid questions or those with unmatched topics while tracking dropped_invalid counts, resolves letter choices ('A'-'D') to option text, enforces unique options for multiple-choice questions, guarantees short-answer options are persisted as null, stores topic and difficulty columns in exam_questions table, and hardens the background worker so unhandled errors always transition job status to FAILED.",
+      "patch_path": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\outputs\\proposed_changes\\T6_backend_revise1_20261209_235127_479484.patch",
+      "code_commit": "7ead4e8"
+    }
+  ],
+  "final_result": "failed",
+  "decision": "needs_revision",
+  "trigger": "h3_revise",
+  "human_feedback": "Good: honest progress states, no answer leak, frontend shape, duplicate check. Make it robust for a real model; keep everything else: 1) Not all-or-nothing: ask for 5 questions but accept 3 to 8; validate each question on its own, drop only the invalid ones and count them (status shows dropped_invalid next to dropped_duplicates); FAILED only if no valid question is left. 2) correct_option: the prompt must say it is the exact text of one option; also accept a letter A-D and convert it to that option's text. 3) Short answer: always save options as null; multiple choice: the 4 options must be different; points must be an integer. 4) Criterion 1: save each question's topic and difficulty in exam_questions (not in the GET response) and drop a question whose topic is not one of the blueprint topics (ignore case and outer spaces); in the report say honestly that the topic distribution is only asked in the prompt, not checked. 5) A job must never stay GENERATING: wrap the whole background task in try/except/finally so any error ends in FAILED with a safe message. Tests: 4 and 6 questions are accepted; one invalid question is dropped and the rest saved; letter \"B\" becomes the option text; short answer with options is saved with null; duplicate options rejected; a question with an unknown topic is dropped; an exception before generation ends FAILED. Do NOT remove or weaken any existing assertion.",
+  "tests_may_change": true,
+  "llm_usage": {
+    "requests": 1,
+    "prompt_tokens": 54110,
+    "output_tokens": 17219,
+    "total_tokens": 71329,
+    "attempts": 1,
+    "duration_seconds": 124.5,
+    "waited_seconds": 0.0,
+    "error": null
+  },
+  "regression_tests": [
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx",
+    "tests/test_backend_database.py",
+    "tests/test_backend_decomposition.py",
+    "tests/test_backend_ingestion.py",
+    "tests/test_backend_parser.py",
+    "tests/test_backend_runtime_config.py"
+  ],
+  "regression_owners": {
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx": "T7",
+    "tests/test_backend_database.py": "T1",
+    "tests/test_backend_decomposition.py": "T5",
+    "tests/test_backend_ingestion.py": "T4",
+    "tests/test_backend_parser.py": "T2",
+    "tests/test_backend_runtime_config.py": "T3"
+  },
+  "regression_runs": [
+    {
+      "attempt": 0,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_database.py tests/test_backend_decomposition.py tests/test_backend_ingestion.py tests/test_backend_parser.py tests/test_backend_runtime_config.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "............................................                             [100%]\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\n.venv\\Lib\\site-packages\\google\\genai\\types.py:42\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\google\\genai\\types.py:42: DeprecationWarning: '_UnionGenericAlias' is deprecated and slated for removal in Python 3.17\n    VersionedUnionType = Union[builtin_types.UnionType, _UnionGenericAlias]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n44 passed, 2 warnings in 7.65s\n"
+    },
+    {
+      "attempt": 0,
+      "command": "npx.cmd --no vitest run src/components/PracticeExamView.test.tsx",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "\n RUN  v1.6.1 C:/Users/HP/OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem/1st semester/AI-SDLC-pilot-workspace/pilot/app/frontend\n\n ✓ src/components/PracticeExamView.test.tsx  (4 tests) 855ms\n\n Test Files  1 passed (1)\n      Tests  4 passed (4)\n   Start at  23:52:02\n   Duration  10.05s (transform 167ms, setup 1.11s, collect 2.54s, tests 855ms, environment 3.98s, prepare 1.05s)\n\n"
+    }
+  ],
+  "regression_not_run": [],
+  "regression_result": "passed"
+}

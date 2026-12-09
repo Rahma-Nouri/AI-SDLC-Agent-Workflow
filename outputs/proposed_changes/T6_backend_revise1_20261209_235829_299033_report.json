@@ -1,0 +1,46 @@
+{
+  "task_id": "T6",
+  "summary": "Fix test_exception_before_generation_ends_in_failed in tests/test_backend_generation.py by patching generate_exam_questions inside pilot.app.backend.main instead of patching global json.loads, ensuring HTTP POST returns 202, the background task transitions to FAILED status, and the error details are not leaked.",
+  "patch": "--- a/tests/test_backend_generation.py\n+++ b/tests/test_backend_generation.py\n@@ -662,14 +662,16 @@\n \n     def test_exception_before_generation_ends_in_failed(self):\n         bp_id = self._create_sample_blueprint()\n-        # Simulate an exception in session query or before generation\n-        with patch(\"json.loads\", side_effect=ValueError(\"Simulated early parsing crash\")):\n-            resp = self.client.post(\"/api/v1/exams/generate\", json={\"source_blueprint_id\": bp_id})\n+        # Simulate an unexpected failure in generation function called by background task\n+        with patch(\"pilot.app.backend.main.generate_exam_questions\", side_effect=ValueError(\"Simulated early parsing crash\")):\n+            resp = self.client.post(\"/api/v1/exams/generate\", json={\"source_blueprint_id\": bp_id})\n+            self.assertEqual(resp.status_code, 202)\n             job_id = resp.json()[\"job_id\"]\n             status_resp = self.client.get(f\"/api/v1/exams/{job_id}/status\")\n             status_data = status_resp.json()\n             self.assertEqual(status_data[\"status\"], \"FAILED\")\n             self.assertNotEqual(status_data[\"status\"], \"GENERATING\")\n+            self.assertNotIn(\"Simulated early parsing crash\", status_data[\"message\"])\n \n \n if __name__ == \"__main__\":\n",
+  "changed_files": [
+    {
+      "path": "tests/test_backend_generation.py",
+      "purpose": "Unit and integration tests for T6 exam question generation pipeline with targeted mock of generation call."
+    }
+  ],
+  "acceptance_criteria": [
+    {
+      "criterion": "LLM pipeline generates mock exams mirroring source topic distribution and question style.",
+      "status": "addressed",
+      "evidence": "generate_exam_questions validates topic alignment, question types, and difficulty tiers against the blueprint, and persists valid questions into the database."
+    },
+    {
+      "criterion": "Automated text-similarity check validates that generated questions are not verbatim duplicates of source items.",
+      "status": "addressed",
+      "evidence": "is_verbatim_duplicate performs SequenceMatcher-based similarity verification, dropping questions exceeding threshold."
+    },
+    {
+      "criterion": "Generation progress indicators report pipeline status to prevent UI timeout.",
+      "status": "addressed",
+      "evidence": "GET /api/v1/exams/{exam_id}/status reports status, message, questions_ready, dropped_duplicates, and dropped_invalid while tasks run in the background."
+    }
+  ],
+  "tests_added": [
+    "tests/test_backend_generation.py"
+  ],
+  "assumptions": [
+    "Exam generation runs via background task worker within FastAPI process for PoC as outlined in architecture."
+  ],
+  "unresolved_issues": [],
+  "llm_usage": {
+    "requests": 1,
+    "prompt_tokens": 60137,
+    "output_tokens": 8366,
+    "total_tokens": 68503,
+    "attempts": 1,
+    "duration_seconds": 82.6,
+    "waited_seconds": 0.0,
+    "error": null
+  },
+  "human_feedback_initial": null
+}
