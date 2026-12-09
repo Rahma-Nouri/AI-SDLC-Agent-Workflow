@@ -1,0 +1,244 @@
+--- a/pilot/app/frontend/src/services/api.ts
++++ b/pilot/app/frontend/src/services/api.ts
+@@ -4,8 +4,8 @@
+ 
+ export interface UploadDocumentResponse {
+   document_id: string;
+-  title: string;
+-  doc_type: string;
++  status: string;
++  message: string;
+ }
+ 
+ export interface AnalyzeDocumentResponse {
+@@ -14,7 +14,6 @@
+ 
+ export interface GenerateExamResponse {
+   job_id: string;
+-  exam_id: string;
+ }
+ 
+ export interface ExamStatusResponse {
+@@ -27,7 +26,17 @@
+     let detail = '';
+     try {
+       const errorData = await res.json();
+-      detail = errorData.detail || JSON.stringify(errorData);
++      if (Array.isArray(errorData?.detail)) {
++        detail = errorData.detail
++          .map((item: any) => (typeof item === 'object' && item?.msg ? item.msg : String(item)))
++          .join('; ');
++      } else if (typeof errorData?.detail === 'string') {
++        detail = errorData.detail;
++      } else if (errorData?.detail) {
++        detail = JSON.stringify(errorData.detail);
++      } else {
++        detail = JSON.stringify(errorData);
++      }
+     } catch {
+       detail = await res.text().catch(() => '');
+     }
+@@ -63,7 +72,7 @@
+       headers: {
+         'Content-Type': 'application/json'
+       },
+-      body: JSON.stringify({ blueprint_id: blueprintId })
++      body: JSON.stringify({ source_blueprint_id: blueprintId })
+     });
+     return handleResponse<GenerateExamResponse>(res);
+   },
+--- a/pilot/app/frontend/src/components/GenerateExamFlow.tsx
++++ b/pilot/app/frontend/src/components/GenerateExamFlow.tsx
+@@ -13,10 +13,13 @@
+   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+ 
+   const pollTimeoutRef = useRef<number | null>(null);
++  const isMountedRef = useRef<boolean>(true);
+   const startTimeRef = useRef<number>(0);
+ 
+   useEffect(() => {
++    isMountedRef.current = true;
+     return () => {
++      isMountedRef.current = false;
+       if (pollTimeoutRef.current) {
+         window.clearTimeout(pollTimeoutRef.current);
+       }
+@@ -28,14 +31,22 @@
+     const MAX_DURATION_MS = 5 * 60 * 1000;
+ 
+     const poll = async () => {
++      if (!isMountedRef.current) {
++        return;
++      }
++
+       if (Date.now() - startTimeRef.current > MAX_DURATION_MS) {
+-        setStep('TIMED_OUT');
+-        setErrorMessage('Exam generation timed out after 5 minutes.');
++        if (isMountedRef.current) {
++          setStep('TIMED_OUT');
++          setErrorMessage('Exam generation timed out after 5 minutes.');
++        }
+         return;
+       }
+ 
+       try {
+         const res = await api.getExamStatus(targetExamId);
++        if (!isMountedRef.current) return;
++
+         setStatusMessage(res.message || `Status: ${res.status}`);
+ 
+         if (res.status === 'READY') {
+@@ -51,6 +62,7 @@
+ 
+         pollTimeoutRef.current = window.setTimeout(poll, 2000);
+       } catch (err: unknown) {
++        if (!isMountedRef.current) return;
+         setStep('FAILED');
+         setErrorMessage(err instanceof Error ? err.message : 'Error polling exam status');
+       }
+@@ -79,12 +91,14 @@
+       setStep('GENERATING');
+       setStatusMessage('Requesting exam generation...');
+       const examRes = await api.generateExam(blueprintRes.blueprint_id);
+-      setExamId(examRes.exam_id);
++      const generatedJobId = examRes.job_id;
++      setExamId(generatedJobId);
+ 
+       setStep('POLLING');
+       setStatusMessage('Generating exam questions...');
+-      startPolling(examRes.exam_id);
++      startPolling(generatedJobId);
+     } catch (err: unknown) {
++      if (!isMountedRef.current) return;
+       setStep('FAILED');
+       setErrorMessage(err instanceof Error ? err.message : 'Operation failed');
+     }
+--- a/pilot/app/frontend/src/services/api.test.ts
++++ b/pilot/app/frontend/src/services/api.test.ts
+@@ -13,7 +13,7 @@
+   });
+ 
+   it('calls POST /api/v1/documents with FormData on uploadDocument', async () => {
+-    const mockResponse = { document_id: 'doc_123', title: 'Test', doc_type: 'EXAM_SAMPLE' };
++    const mockResponse = { document_id: 'doc_123', status: 'SUCCESS', message: 'Document uploaded' };
+     const fetchMock = vi.fn().mockResolvedValue({
+       ok: true,
+       json: async () => mockResponse
+@@ -31,7 +31,24 @@
+     expect(res).toEqual(mockResponse);
+   });
+ 
+-  it('throws readable error with HTTP status and detail on failure', async () => {
++  it('throws readable error joining msg items when detail is an array (FastAPI 422)', async () => {
++    const fetchMock = vi.fn().mockResolvedValue({
++      ok: false,
++      status: 422,
++      statusText: 'Unprocessable Entity',
++      json: async () => ({
++        detail: [
++          { loc: ['body', 'title'], msg: 'Field required', type: 'value_error.missing' },
++          { loc: ['body', 'doc_type'], msg: 'Invalid doc_type', type: 'value_error' }
++        ]
++      })
++    });
++    global.fetch = fetchMock;
++
++    await expect(api.analyzeDocument('doc_bad')).rejects.toThrow('HTTP 422: Field required; Invalid doc_type');
++  });
++
++  it('throws readable error with HTTP status and detail on general failure', async () => {
+     const fetchMock = vi.fn().mockResolvedValue({
+       ok: false,
+       status: 400,
+@@ -43,8 +60,8 @@
+     await expect(api.analyzeDocument('doc_bad')).rejects.toThrow('HTTP 400: Invalid document structure');
+   });
+ 
+-  it('calls POST /api/v1/exams/generate with blueprintId', async () => {
+-    const mockResponse = { job_id: 'job_1', exam_id: 'exam_1' };
++  it('calls POST /api/v1/exams/generate with source_blueprint_id', async () => {
++    const mockResponse = { job_id: 'job_1' };
+     const fetchMock = vi.fn().mockResolvedValue({
+       ok: true,
+       json: async () => mockResponse
+@@ -56,7 +73,7 @@
+       expect.stringContaining('/api/v1/exams/generate'),
+       expect.objectContaining({
+         method: 'POST',
+-        body: JSON.stringify({ blueprint_id: 'bp_123' })
++        body: JSON.stringify({ source_blueprint_id: 'bp_123' })
+       })
+     );
+     expect(res).toEqual(mockResponse);
+@@ -64,19 +81,19 @@
+ 
+   it('calls GET /api/v1/exams/{id}/status and GET /api/v1/exams/{id}', async () => {
+     const statusResp = { status: 'READY', message: 'Exam ready' };
+-    const examResp = { exam_id: 'exam_1', title: 'Sample', total_questions: 0, questions: [] };
++    const examResp = { exam_id: 'job_1', title: 'Sample', total_questions: 0, questions: [] };
+ 
+     const fetchMock = vi.fn()
+       .mockResolvedValueOnce({ ok: true, json: async () => statusResp })
+       .mockResolvedValueOnce({ ok: true, json: async () => examResp });
+     global.fetch = fetchMock;
+ 
+-    const statusResult = await api.getExamStatus('exam_1');
++    const statusResult = await api.getExamStatus('job_1');
+     expect(statusResult).toEqual(statusResp);
+-    expect(fetchMock.mock.calls[0][0]).toContain('/api/v1/exams/exam_1/status');
++    expect(fetchMock.mock.calls[0][0]).toContain('/api/v1/exams/job_1/status');
+ 
+-    const examResult = await api.getExam('exam_1');
++    const examResult = await api.getExam('job_1');
+     expect(examResult).toEqual(examResp);
+-    expect(fetchMock.mock.calls[1][0]).toContain('/api/v1/exams/exam_1');
++    expect(fetchMock.mock.calls[1][0]).toContain('/api/v1/exams/job_1');
+   });
+ });
+--- a/pilot/app/frontend/src/components/GenerateExamFlow.test.tsx
++++ b/pilot/app/frontend/src/components/GenerateExamFlow.test.tsx
+@@ -1,5 +1,5 @@
+ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import React from 'react';
+ import { GenerateExamFlow } from './GenerateExamFlow';
+ import { api } from '../services/api';
+@@ -9,13 +9,13 @@
+     vi.restoreAllMocks();
+   });
+ 
+-  it('executes upload -> analysis -> generate -> polling and displays questions when READY', async () => {
+-    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', title: 'Systems', doc_type: 'EXAM_SAMPLE' });
++  it('executes upload -> analysis -> generate (with source_blueprint_id) -> polling (with job_id) and displays questions when READY', async () => {
++    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', status: 'SUCCESS', message: 'Uploaded' });
+     vi.spyOn(api, 'analyzeDocument').mockResolvedValue({ blueprint_id: 'bp_1' });
+-    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_1', exam_id: 'exam_1' });
++    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_123' });
+     vi.spyOn(api, 'getExamStatus').mockResolvedValue({ status: 'READY', message: 'Exam is ready' });
+     vi.spyOn(api, 'getExam').mockResolvedValue({
+-      exam_id: 'exam_1',
++      exam_id: 'job_123',
+       title: 'Generated Systems Exam',
+       total_questions: 1,
+       questions: [{
+@@ -43,16 +43,16 @@
+       expect(api.uploadDocument).toHaveBeenCalledWith(sampleFile, 'Generated Systems Exam');
+       expect(api.analyzeDocument).toHaveBeenCalledWith('doc_1');
+       expect(api.generateExam).toHaveBeenCalledWith('bp_1');
+-      expect(api.getExamStatus).toHaveBeenCalledWith('exam_1');
++      expect(api.getExamStatus).toHaveBeenCalledWith('job_123');
+       expect(screen.getByText('Generated Systems Exam')).toBeInTheDocument();
+       expect(screen.getByText(/What does CPU stand for\?/i)).toBeInTheDocument();
+     });
+   });
+ 
+   it('displays error message when status returns FAILED', async () => {
+-    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', title: 'Systems', doc_type: 'EXAM_SAMPLE' });
++    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', status: 'SUCCESS', message: 'Uploaded' });
+     vi.spyOn(api, 'analyzeDocument').mockResolvedValue({ blueprint_id: 'bp_1' });
+-    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_1', exam_id: 'exam_fail' });
++    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_fail' });
+     vi.spyOn(api, 'getExamStatus').mockResolvedValue({
+       status: 'FAILED',
+       message: 'Failed to extract questions from input syllabus.'
