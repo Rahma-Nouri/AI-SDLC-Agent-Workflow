@@ -1,0 +1,16 @@
+{
+  "gate": "H3",
+  "task_id": "T7",
+  "branch": "agent/T7-frontend-attempt-2",
+  "decision": "revise",
+  "decided_at": "2026-12-10T00:22:02",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "25b7a3f AI-SDLC Frontend Agent: [T7] Record the correction loop report",
+    "810c535 AI-SDLC Frontend Agent: [T7] Record the patch proposal and report",
+    "1695350 AI-SDLC Frontend Agent: [T7] Implement the API integration service connecting to real backend exam..."
+  ],
+  "notes": "Keep everything else; fix the contract with the real backend (pilot/app/backend/main.py): 1) generateExam must send the JSON body {\"source_blueprint_id\": blueprintId} (not blueprint_id). 2) The generate response is only {\"job_id\": string}; type GenerateExamResponse as { job_id: string } and use job_id as the exam id for polling and for loading the exam (not exam_id). 3) UploadDocumentResponse is {document_id, status, message}. 4) Error text: when detail is a list (FastAPI 422), join the msg fields into readable text. 5) Stop polling after unmount with a mounted/cancelled flag so no request schedules a new timer. 6) Update api.test.ts and GenerateExamFlow.test.tsx so the mocked backend uses exactly these real field names and asserts the request body contains source_blueprint_id and the polling uses job_id. Do NOT remove or weaken any other assertion.",
+  "tests_may_change": true
+}
