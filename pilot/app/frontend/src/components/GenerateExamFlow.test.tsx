@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { GenerateExamFlow } from './GenerateExamFlow';
 import { api } from '../services/api';
@@ -9,13 +9,13 @@ describe('GenerateExamFlow', () => {
     vi.restoreAllMocks();
   });
 
-  it('executes upload -> analysis -> generate -> polling and displays questions when READY', async () => {
-    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', title: 'Systems', doc_type: 'EXAM_SAMPLE' });
+  it('executes upload -> analysis -> generate (with source_blueprint_id) -> polling (with job_id) and displays questions when READY', async () => {
+    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', status: 'SUCCESS', message: 'Uploaded' });
     vi.spyOn(api, 'analyzeDocument').mockResolvedValue({ blueprint_id: 'bp_1' });
-    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_1', exam_id: 'exam_1' });
+    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_123' });
     vi.spyOn(api, 'getExamStatus').mockResolvedValue({ status: 'READY', message: 'Exam is ready' });
     vi.spyOn(api, 'getExam').mockResolvedValue({
-      exam_id: 'exam_1',
+      exam_id: 'job_123',
       title: 'Generated Systems Exam',
       total_questions: 1,
       questions: [{
@@ -43,16 +43,16 @@ describe('GenerateExamFlow', () => {
       expect(api.uploadDocument).toHaveBeenCalledWith(sampleFile, 'Generated Systems Exam');
       expect(api.analyzeDocument).toHaveBeenCalledWith('doc_1');
       expect(api.generateExam).toHaveBeenCalledWith('bp_1');
-      expect(api.getExamStatus).toHaveBeenCalledWith('exam_1');
+      expect(api.getExamStatus).toHaveBeenCalledWith('job_123');
       expect(screen.getByText('Generated Systems Exam')).toBeInTheDocument();
       expect(screen.getByText(/What does CPU stand for\?/i)).toBeInTheDocument();
     });
   });
 
   it('displays error message when status returns FAILED', async () => {
-    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', title: 'Systems', doc_type: 'EXAM_SAMPLE' });
+    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', status: 'SUCCESS', message: 'Uploaded' });
     vi.spyOn(api, 'analyzeDocument').mockResolvedValue({ blueprint_id: 'bp_1' });
-    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_1', exam_id: 'exam_fail' });
+    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_fail' });
     vi.spyOn(api, 'getExamStatus').mockResolvedValue({
       status: 'FAILED',
       message: 'Failed to extract questions from input syllabus.'

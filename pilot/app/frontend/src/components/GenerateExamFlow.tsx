@@ -13,10 +13,13 @@ export const GenerateExamFlow: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const pollTimeoutRef = useRef<number | null>(null);
+  const isMountedRef = useRef<boolean>(true);
   const startTimeRef = useRef<number>(0);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (pollTimeoutRef.current) {
         window.clearTimeout(pollTimeoutRef.current);
       }
@@ -28,14 +31,22 @@ export const GenerateExamFlow: React.FC = () => {
     const MAX_DURATION_MS = 5 * 60 * 1000;
 
     const poll = async () => {
+      if (!isMountedRef.current) {
+        return;
+      }
+
       if (Date.now() - startTimeRef.current > MAX_DURATION_MS) {
-        setStep('TIMED_OUT');
-        setErrorMessage('Exam generation timed out after 5 minutes.');
+        if (isMountedRef.current) {
+          setStep('TIMED_OUT');
+          setErrorMessage('Exam generation timed out after 5 minutes.');
+        }
         return;
       }
 
       try {
         const res = await api.getExamStatus(targetExamId);
+        if (!isMountedRef.current) return;
+
         setStatusMessage(res.message || `Status: ${res.status}`);
 
         if (res.status === 'READY') {
@@ -51,6 +62,7 @@ export const GenerateExamFlow: React.FC = () => {
 
         pollTimeoutRef.current = window.setTimeout(poll, 2000);
       } catch (err: unknown) {
+        if (!isMountedRef.current) return;
         setStep('FAILED');
         setErrorMessage(err instanceof Error ? err.message : 'Error polling exam status');
       }
@@ -79,12 +91,14 @@ export const GenerateExamFlow: React.FC = () => {
       setStep('GENERATING');
       setStatusMessage('Requesting exam generation...');
       const examRes = await api.generateExam(blueprintRes.blueprint_id);
-      setExamId(examRes.exam_id);
+      const generatedJobId = examRes.job_id;
+      setExamId(generatedJobId);
 
       setStep('POLLING');
       setStatusMessage('Generating exam questions...');
-      startPolling(examRes.exam_id);
+      startPolling(generatedJobId);
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       setStep('FAILED');
       setErrorMessage(err instanceof Error ? err.message : 'Operation failed');
     }

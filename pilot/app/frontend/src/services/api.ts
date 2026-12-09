@@ -4,8 +4,8 @@ const BASE_URL = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:8000';
 
 export interface UploadDocumentResponse {
   document_id: string;
-  title: string;
-  doc_type: string;
+  status: string;
+  message: string;
 }
 
 export interface AnalyzeDocumentResponse {
@@ -14,7 +14,6 @@ export interface AnalyzeDocumentResponse {
 
 export interface GenerateExamResponse {
   job_id: string;
-  exam_id: string;
 }
 
 export interface ExamStatusResponse {
@@ -27,7 +26,17 @@ async function handleResponse<T>(res: Response): Promise<T> {
     let detail = '';
     try {
       const errorData = await res.json();
-      detail = errorData.detail || JSON.stringify(errorData);
+      if (Array.isArray(errorData?.detail)) {
+        detail = errorData.detail
+          .map((item: any) => (typeof item === 'object' && item?.msg ? item.msg : String(item)))
+          .join('; ');
+      } else if (typeof errorData?.detail === 'string') {
+        detail = errorData.detail;
+      } else if (errorData?.detail) {
+        detail = JSON.stringify(errorData.detail);
+      } else {
+        detail = JSON.stringify(errorData);
+      }
     } catch {
       detail = await res.text().catch(() => '');
     }
@@ -63,7 +72,7 @@ export const api = {
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ blueprint_id: blueprintId })
+      body: JSON.stringify({ source_blueprint_id: blueprintId })
     });
     return handleResponse<GenerateExamResponse>(res);
   },
