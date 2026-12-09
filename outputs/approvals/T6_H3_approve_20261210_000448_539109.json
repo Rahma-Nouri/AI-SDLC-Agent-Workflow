@@ -1,0 +1,57 @@
+{
+  "gate": "H3",
+  "task_id": "T6",
+  "branch": "agent/T6-attempt-1",
+  "decision": "approve",
+  "decided_at": "2026-12-10T00:04:28",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "fc7a126 AI-SDLC Backend Agent: [T6] Record the independent tests (Claude Testing Agent)",
+    "d13f572 AI-SDLC Backend Agent: [T6] Record the h3 revise report",
+    "bcc76c7 AI-SDLC Backend Agent: [T6] Record the revision proposal and report",
+    "26dc975 AI-SDLC Backend Agent: [T6] H3 revision: Fix test_exception_before_generation_ends_in_failed in...",
+    "79b56e7 AI-SDLC Backend Agent: [T6] Record the H3 revision request",
+    "1874425 AI-SDLC Backend Agent: [T6] Record the h3 revise report",
+    "3f9c0f8 AI-SDLC Backend Agent: [T6] Record the revision proposal and report",
+    "7ead4e8 AI-SDLC Backend Agent: [T6] H3 revision: Updated question generation pipeline to be resilient...",
+    "d8274bf AI-SDLC Backend Agent: [T6] Record the H3 revision request",
+    "83c5f8d AI-SDLC Backend Agent: [T6] Record the h3 revise report",
+    "ac18bec AI-SDLC Backend Agent: [T6] Record the H3 revision request",
+    "1c9e7de AI-SDLC Backend Agent: [T6] Record the h3 revise report",
+    "0bc2ccf AI-SDLC Backend Agent: [T6] Record the H3 revision request",
+    "629d3e9 AI-SDLC Backend Agent: [T6] Record the independent tests (Claude Testing Agent)",
+    "ba23b07 AI-SDLC Backend Agent: [T6] Record the correction loop report",
+    "e5f6cc0 AI-SDLC Backend Agent: [T6] Record the patch proposal and report",
+    "ad16ee9 AI-SDLC Backend Agent: [T6] Implement the core practice question generation service, exam..."
+  ],
+  "reason": "Approved with a noted limit after 2 revisions (plus 1 MAX_TOKENS stop fixed by I20). Real: one generate_text call, 3-8 questions accepted, each question validated on its own (invalid and unknown-topic questions dropped and counted), letters A-D mapped to option text, short answers saved without options, distinct MC options, topic and difficulty stored but never returned, near-verbatim questions dropped with difflib, 202 job with GENERATING/READY/FAILED status and a try/except/finally so a job cannot stay GENERATING, GET exam matches the frontend type exactly and never leaks correct_option or model_answer. 59 backend tests passed; regression T1-T5 + T7 passed; independent Claude tests 23/23 and 24/24. Limits (human review): criterion 1 overstated in the newest report (topic distribution only requested in the prompt, not checked); points accept \"10\" as a string; letter mapping wrong when the options are single letters; a server restart leaves a running job GENERATING. Issue #52 stays open.",
+  "issue": 52,
+  "issue_closed": false,
+  "revisions": [
+    {
+      "record": "T6_H3_revise_20261206_215832_679843.json",
+      "decided_at": "2026-12-06T21:58:24",
+      "feedback": "Good: honest progress states, no answer leak, frontend shape, duplicate check. Make it robust for a real model; keep everything else: 1) Not all-or-nothing: ask for 5 questions but accept 3 to 8; validate each question on its own, drop only the invalid ones and count them (status shows dropped_invalid next to dropped_duplicates); FAILED only if no valid question is left. 2) correct_option: the prompt must say it is the exact text of one option; also accept a letter A-D and convert it to that option's text. 3) Short answer: always save options as null; multiple choice: the 4 options must be different; points must be an integer. 4) Criterion 1: save each question's topic and difficulty in exam_questions (not in the GET response) and drop a question whose topic is not one of the blueprint topics (ignore case and outer spaces); in the report say honestly that the topic distribution is only asked in the prompt, not checked. 5) A job must never stay GENERATING: wrap the whole background task in try/except/finally so any error ends in FAILED with a safe message. Tests: 4 and 6 questions are accepted; one invalid question is dropped and the rest saved; letter \"B\" becomes the option text; short answer with options is saved with null; duplicate options rejected; a question with an unknown topic is dropped; an exception before generation ends FAILED. Do NOT remove or weaken any existing assertion.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T6_H3_revise_20261206_222947_136153.json",
+      "decided_at": "2026-12-06T22:29:02",
+      "feedback": "Good: honest progress states, no answer leak, frontend shape, duplicate check. Make it robust for a real model; keep everything else: 1) Not all-or-nothing: ask for 5 questions but accept 3 to 8; validate each question on its own, drop only the invalid ones and count them (status shows dropped_invalid next to dropped_duplicates); FAILED only if no valid question is left. 2) correct_option: the prompt must say it is the exact text of one option; also accept a letter A-D and convert it to that option's text. 3) Short answer: always save options as null; multiple choice: the 4 options must be different; points must be an integer. 4) Criterion 1: save each question's topic and difficulty in exam_questions (not in the GET response) and drop a question whose topic is not one of the blueprint topics (ignore case and outer spaces); in the report say honestly that the topic distribution is only asked in the prompt, not checked. 5) A job must never stay GENERATING: wrap the whole background task in try/except/finally so any error ends in FAILED with a safe message. Tests: 4 and 6 questions are accepted; one invalid question is dropped and the rest saved; letter \"B\" becomes the option text; short answer with options is saved with null; duplicate options rejected; a question with an unknown topic is dropped; an exception before generation ends FAILED. Do NOT remove or weaken any existing assertion.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T6_H3_revise_20261209_234921_660871.json",
+      "decided_at": "2026-12-09T23:48:37",
+      "feedback": "Good: honest progress states, no answer leak, frontend shape, duplicate check. Make it robust for a real model; keep everything else: 1) Not all-or-nothing: ask for 5 questions but accept 3 to 8; validate each question on its own, drop only the invalid ones and count them (status shows dropped_invalid next to dropped_duplicates); FAILED only if no valid question is left. 2) correct_option: the prompt must say it is the exact text of one option; also accept a letter A-D and convert it to that option's text. 3) Short answer: always save options as null; multiple choice: the 4 options must be different; points must be an integer. 4) Criterion 1: save each question's topic and difficulty in exam_questions (not in the GET response) and drop a question whose topic is not one of the blueprint topics (ignore case and outer spaces); in the report say honestly that the topic distribution is only asked in the prompt, not checked. 5) A job must never stay GENERATING: wrap the whole background task in try/except/finally so any error ends in FAILED with a safe message. Tests: 4 and 6 questions are accepted; one invalid question is dropped and the rest saved; letter \"B\" becomes the option text; short answer with options is saved with null; duplicate options rejected; a question with an unknown topic is dropped; an exception before generation ends FAILED. Do NOT remove or weaken any existing assertion.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T6_H3_revise_20261209_235705_741224.json",
+      "decided_at": "2026-12-09T23:56:48",
+      "feedback": "Revision 1 is good; keep all code and all other tests unchanged. Only one test fails: test_exception_before_generation_ends_in_failed patches json.loads globally, which also breaks FastAPI request parsing and the test client (ValueError in starlette request.json), so the request never reaches the endpoint. Fix only this test: do not patch any global function like json.loads; instead patch only the function that the background task calls (for example generate_exam as imported in main.py, or the blueprint loading inside the background task) so it raises ValueError, then assert that POST returns 202, the job ends with status FAILED, and the message does not contain the error text. Do NOT remove or weaken any other assertion.",
+      "tests_may_change": true
+    }
+  ]
+}
