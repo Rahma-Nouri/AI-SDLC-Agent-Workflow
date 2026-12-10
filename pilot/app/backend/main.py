@@ -2,7 +2,7 @@ import json
 import os
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -10,20 +10,23 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadF
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-# Ensure blueprints and exam models are loaded before database initialization so tables exist
+# Ensure blueprints, exam models, and session models are loaded before database initialization so tables exist
 import pilot.app.backend.blueprints as blueprints_module
 import pilot.app.backend.exams as exams_module
+import pilot.app.backend.sessions as sessions_module
 from pilot.app.backend.analysis import AnalysisError, analyze_document
 from pilot.app.backend.blueprints import ExamBlueprint
 from pilot.app.backend.database import get_default_data_dir, get_engine, get_session_factory, init_db
 from pilot.app.backend.exams import ExamQuestion
 from pilot.app.backend.generation import GenerationError, generate_exam_questions
+from pilot.app.backend.grading import build_evaluation_report
 from pilot.app.backend.models import Document, GeneratedExam, User
 from pilot.app.backend.parser import (
     CorruptedDocumentError,
     DocumentParser,
     UnsupportedFormatError,
 )
+from pilot.app.backend.sessions import Evaluation, ExamSession, SessionAnswer
 
 DEMO_USER_EMAIL = "demo_student@example.com"
 ALLOWED_DOC_TYPES = {"EXAM_SAMPLE", "LECTURE_NOTE", "SLIDE_DECK"}
@@ -87,6 +90,54 @@ class ExamDetailFrontendResponse(BaseModel):
     title: str
     total_questions: int
     questions: List[ExamQuestionFrontend]
+
+
+class ExamSessionCreateResponse(BaseModel):
+    session_id: str
+    started_at: str
+
+
+class AnswerItem(BaseModel):
+    question_id: str
+    student_answer: str
+
+
+class SaveAnswersRequest(BaseModel):
+    answers: List[AnswerItem]
+
+
+class SaveAnswersResponse(BaseModel):
+    status: str
+    last_saved_at: str
+
+
+class SubmitSessionResponse(BaseModel):
+    job_id: str
+
+
+class QuestionEvaluationReport(BaseModel):
+    question_id: str
+    question_type: str
+    score: int
+    max_points: int
+    correct: Optional[bool] = None
+    correct_option: Optional[str] = None
+    feedback: str
+    comparison_to_model_answer: Optional[str] = None
+    ai_feedback_unavailable: Optional[bool] = False
+
+
+class ExamEvaluationReport(BaseModel):
+    session_id: str
+    total_score: int
+    max_score: int
+    evaluations: List[QuestionEvaluationReport]
+
+
+class EvaluationJobResponse(BaseModel):
+    job_id: str
+    status: str
+    report: Optional[ExamEvaluationReport] = None
 
 
 def get_storage_dir() -> Path:
@@ -218,7 +269,6 @@ def run_exam_generation_task(exam_id: str, session_factory):
             "dropped_invalid": 0,
         }
     finally:
-        # Guarantee status never remains GENERATING
         current = JOB_PROGRESS.get(exam_id)
         if current and current.get("status") == "GENERATING":
             JOB_PROGRESS[exam_id] = {
@@ -236,6 +286,53 @@ def run_exam_generation_task(exam_id: str, session_factory):
                         session.commit()
             except Exception:
                 pass
+
+
+def run_grading_task(evaluation_id: str, session_id: str, session_factory):
+    try:
+        with session_factory() as session:
+            eval_record = session.query(Evaluation).filter_by(id=evaluation_id).first()
+            exam_session = session.query(ExamSession).filter_by(id=session_id).first()
+            if not eval_record or not exam_session:
+                return
+
+            questions = (
+                session.query(ExamQuestion)
+                .filter_by(exam_id=exam_session.exam_id)
+                .order_by(ExamQuestion.sequence_order)
+                .all()
+            )
+            saved_answers = session.query(SessionAnswer).filter_by(session_id=session_id).all()
+            student_answers_map = {sa.question_id: sa.student_answer for sa in saved_answers}
+
+            report_data = build_evaluation_report(questions, student_answers_map)
+            report_data["session_id"] = session_id
+
+            eval_record.status = "DONE"
+            eval_record.report_json = json.dumps(report_data)
+            exam_session.status = "EVALUATED"
+            session.commit()
+    except Exception:
+        try:
+            with session_factory() as session:
+                eval_record = session.query(Evaluation).filter_by(id=evaluation_id).first()
+                exam_session = session.query(ExamSession).filter_by(id=session_id).first()
+                if eval_record:
+                    eval_record.status = "FAILED"
+                if exam_session:
+                    exam_session.status = "FAILED"
+                session.commit()
+        except Exception:
+            pass
+    finally:
+        try:
+            with session_factory() as session:
+                eval_record = session.query(Evaluation).filter_by(id=evaluation_id).first()
+                if eval_record and eval_record.status == "EVALUATING":
+                    eval_record.status = "FAILED"
+                    session.commit()
+        except Exception:
+            pass
 
 
 @asynccontextmanager
@@ -596,6 +693,167 @@ def create_app(db_url: Optional[str] = None) -> FastAPI:
                 title=exam.title,
                 total_questions=len(frontend_questions),
                 questions=frontend_questions,
+            )
+
+    # Session Lifecycle and Grading Endpoints (T7, T8)
+    @app.post(
+        "/api/v1/exams/{exam_id}/sessions",
+        response_model=ExamSessionCreateResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def start_exam_session_endpoint(exam_id: str):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            exam = session.query(GeneratedExam).filter_by(id=exam_id).first()
+            if not exam:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Exam '{exam_id}' not found.",
+                )
+            if exam.status != "READY":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Cannot start session: Exam '{exam_id}' is not READY (current status: {exam.status}).",
+                )
+
+            demo_user = ensure_demo_user(session)
+            exam_session = ExamSession(
+                exam_id=exam.id,
+                user_id=demo_user.id,
+                status="ACTIVE",
+            )
+            session.add(exam_session)
+            session.commit()
+            session.refresh(exam_session)
+
+            return ExamSessionCreateResponse(
+                session_id=exam_session.id,
+                started_at=exam_session.started_at.isoformat(),
+            )
+
+    @app.put(
+        "/api/v1/sessions/{session_id}/answers",
+        response_model=SaveAnswersResponse,
+        status_code=status.HTTP_200_OK,
+    )
+    def save_session_answers_endpoint(session_id: str, payload: SaveAnswersRequest):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            exam_session = session.query(ExamSession).filter_by(id=session_id).first()
+            if not exam_session:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Session '{session_id}' not found.",
+                )
+            if exam_session.status != "ACTIVE":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Session '{session_id}' is not ACTIVE (current status: {exam_session.status}).",
+                )
+
+            valid_exam_questions = (
+                session.query(ExamQuestion.question_id)
+                .filter_by(exam_id=exam_session.exam_id)
+                .all()
+            )
+            valid_q_ids = {row[0] for row in valid_exam_questions}
+
+            now_utc = datetime.now(timezone.utc)
+            for ans_item in payload.answers:
+                if ans_item.question_id not in valid_q_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Question '{ans_item.question_id}' does not belong to exam '{exam_session.exam_id}'.",
+                    )
+
+                existing = (
+                    session.query(SessionAnswer)
+                    .filter_by(session_id=session_id, question_id=ans_item.question_id)
+                    .first()
+                )
+                if existing:
+                    existing.student_answer = ans_item.student_answer
+                    existing.updated_at = now_utc
+                else:
+                    new_ans = SessionAnswer(
+                        session_id=session_id,
+                        question_id=ans_item.question_id,
+                        student_answer=ans_item.student_answer,
+                        updated_at=now_utc,
+                    )
+                    session.add(new_ans)
+
+            session.commit()
+            return SaveAnswersResponse(
+                status="SAVED",
+                last_saved_at=now_utc.isoformat(),
+            )
+
+    @app.post(
+        "/api/v1/sessions/{session_id}/submit",
+        response_model=SubmitSessionResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def submit_exam_session_endpoint(session_id: str, background_tasks: BackgroundTasks):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            exam_session = session.query(ExamSession).filter_by(id=session_id).first()
+            if not exam_session:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Session '{session_id}' not found.",
+                )
+            if exam_session.status != "ACTIVE":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Session '{session_id}' cannot be submitted (current status: {exam_session.status}).",
+                )
+
+            now_utc = datetime.now(timezone.utc)
+            exam_session.status = "SUBMITTED"
+            exam_session.submitted_at = now_utc
+
+            evaluation_id = str(uuid.uuid4())
+            eval_record = Evaluation(
+                id=evaluation_id,
+                session_id=session_id,
+                status="EVALUATING",
+                report_json=None,
+                created_at=now_utc,
+            )
+            session.add(eval_record)
+            session.commit()
+
+            background_tasks.add_task(run_grading_task, evaluation_id, session_id, session_factory)
+            return SubmitSessionResponse(job_id=evaluation_id)
+
+    @app.get(
+        "/api/v1/evaluations/{job_id}",
+        response_model=EvaluationJobResponse,
+        status_code=status.HTTP_200_OK,
+    )
+    def get_evaluation_status_endpoint(job_id: str):
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            eval_record = session.query(Evaluation).filter_by(id=job_id).first()
+            if not eval_record:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Evaluation job '{job_id}' not found.",
+                )
+
+            report_data = None
+            if eval_record.status == "DONE" and eval_record.report_json:
+                try:
+                    raw_dict = json.loads(eval_record.report_json)
+                    report_data = ExamEvaluationReport.model_validate(raw_dict)
+                except Exception:
+                    report_data = None
+
+            return EvaluationJobResponse(
+                job_id=eval_record.id,
+                status=eval_record.status,
+                report=report_data,
             )
 
     return app

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "saved_at": "2026-12-06T21:41:48+01:00",
+  "saved_at": "2026-12-10T12:26:12+01:00",
   "source": "approved workflow run",
   "note": "A future resume run must request fresh H1 and H2 approvals. These saved approval values are historical only.",
   "human_approvals": {

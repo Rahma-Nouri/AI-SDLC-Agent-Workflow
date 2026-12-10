@@ -1,0 +1,38 @@
+{
+  "gate": "H3",
+  "task_id": "T8",
+  "branch": "agent/T8-attempt-1",
+  "decision": "approve",
+  "decided_at": "2026-12-10T12:54:35",
+  "latest_tests": "passed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "e2dc656 AI-SDLC Backend Agent: [T8] Record the independent tests (Claude Testing Agent)",
+    "0815816 AI-SDLC Backend Agent: [T8] Record the h3 revise report",
+    "41ffa7c AI-SDLC Backend Agent: [T8] Record the revision proposal and report",
+    "5377f30 AI-SDLC Backend Agent: [T8] H3 revision: Fix test_no_answer_leak_before_submission in...",
+    "0e44e15 AI-SDLC Backend Agent: [T8] Record the H3 revision request",
+    "ebcbadb AI-SDLC Backend Agent: [T8] Record the h3 revise report",
+    "4ce8fda AI-SDLC Backend Agent: [T8] Record the H3 revision request",
+    "5241712 AI-SDLC Backend Agent: [T8] Record the correction loop report",
+    "6aa8f40 AI-SDLC Backend Agent: [T8] Record the patch proposal and report",
+    "2a42299 AI-SDLC Backend Agent: [T8] Implement automated answer evaluation and formative feedback engine..."
+  ],
+  "reason": "Approved with a noted limit after 1 revision. Real: sessions.py (exam_sessions, session_answers, evaluations), endpoints POST /exams/{id}/sessions, PUT /sessions/{id}/answers, POST /sessions/{id}/submit (202 job), GET /evaluations/{job_id}; grading.py: multiple choice graded without any LLM call (case and outer spaces ignored), ONE generate_text call per submission for all short answers with model answer and student answer, empty answers 0 without LLM, LLM failure or invalid JSON still gives a DONE report with ai_feedback_unavailable and MC scores kept; no correct_option or model_answer before submission. 67 backend tests passed; regression T1-T7 passed. The revision fixed a wrong test (it expected the correct option FIFO to be hidden although it is one of the options shown). Independent Claude tests 16/16; criterion 2 (comparison against the model answer) is proven only by the independent test, not by the agent's own tests. Limits: \"100% deterministic accuracy\" overstated (exact matching proven on tested cases); the frontend still uses mocks for start/save/submit (api.ts not connected, no report view yet); a server stop before the task runs leaves EVALUATING. T8 code arrived after 4 tries with Gemini 503 errors on 10 Dec. Issue #54 stays open.",
+  "issue": 54,
+  "issue_closed": false,
+  "revisions": [
+    {
+      "record": "T8_H3_revise_20261210_124458_883279.json",
+      "decided_at": "2026-12-10T12:44:37",
+      "feedback": "Keep all code and all other tests unchanged. Only test_no_answer_leak_before_submission is wrong: it asserts that the word FIFO is not in GET /api/v1/exams/{id}, but FIFO is one of the four options shown to the student, so it must appear. Fix only this test: parse the JSON and assert that no question has the keys correct_option or model_answer, and that the model answer TEXT of the short-answer questions (which is never shown to the student) does not appear anywhere in the response. Do NOT remove or weaken any other assertion. In the report, mark a criterion addressed only if a named test proves it.",
+      "tests_may_change": true
+    },
+    {
+      "record": "T8_H3_revise_20261210_124732_388726.json",
+      "decided_at": "2026-12-10T12:47:15",
+      "feedback": "Keep all code and all other tests unchanged. Only test_no_answer_leak_before_submission is wrong: it asserts that the word FIFO is not in GET /api/v1/exams/{id}, but FIFO is one of the four options shown to the student, so it must appear. Fix only this test: parse the JSON and assert that no question has the keys correct_option or model_answer, and that the model answer TEXT of the short-answer questions (which is never shown to the student) does not appear anywhere in the response. Do NOT remove or weaken any other assertion. In the report, mark a criterion addressed only if a named test proves it.",
+      "tests_may_change": true
+    }
+  ]
+}
