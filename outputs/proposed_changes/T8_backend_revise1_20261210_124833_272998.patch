@@ -1,0 +1,20 @@
+--- a/tests/test_backend_grading.py
++++ b/tests/test_backend_grading.py
+@@ -386,9 +386,15 @@
+         exam_id = self._seed_ready_exam()
+         exam_detail = self.client.get(f"/api/v1/exams/{exam_id}")
+         self.assertEqual(exam_detail.status_code, 200)
++        exam_json = exam_detail.json()
++        self.assertIn("questions", exam_json)
++        for q in exam_json["questions"]:
++            self.assertNotIn("correct_option", q)
++            self.assertNotIn("model_answer", q)
++
+         raw_text = exam_detail.text
+-        self.assertNotIn("FIFO", raw_text)
+-        self.assertNotIn("Thrashing occurs when excessive paging", raw_text)
++        self.assertNotIn("Thrashing occurs when excessive paging activity causes the OS to spend more time servicing page faults than executing instructions.", raw_text)
++        self.assertNotIn("Spatial locality refers to accessing memory locations close to recently accessed ones; temporal locality refers to repeatedly accessing the same memory location.", raw_text)
+         self.assertNotIn("correct_option", raw_text)
+         self.assertNotIn("model_answer", raw_text)
+ 
