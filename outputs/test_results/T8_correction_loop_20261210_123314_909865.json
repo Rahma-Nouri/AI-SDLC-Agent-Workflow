@@ -1,0 +1,128 @@
+{
+  "task_id": "T8",
+  "branch": "agent/T8-attempt-1",
+  "tests_generated": [
+    "tests/test_backend_grading.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_grading.py"
+  ],
+  "environment": [
+    {
+      "status": "ready",
+      "python": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe",
+      "packages": [
+        "SQLAlchemy>=2.0.0",
+        "fastapi==0.165.2",
+        "google-genai==2.29.0",
+        "pypdf>=4.0.0",
+        "pytest==9.1.1",
+        "python-dotenv==1.2.4",
+        "python-multipart==0.0.34",
+        "reportlab>=4.0.0",
+        "uvicorn==0.55.0"
+      ],
+      "installed_now": false,
+      "detail": "Packages unchanged since the last approval."
+    }
+  ],
+  "validation": [
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/grading.py",
+      "line": 4,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/main.py",
+      "line": 11,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "criteria_strong_claim",
+      "file": "outputs/proposed_changes/T8_backend_20261210_122902_556753_report.json",
+      "line": 1,
+      "message": "criterion 1 'Objective questions (e.g., multiple choice) are automaticall': strong claim '100%' - check that a test really proves it"
+    },
+    {
+      "check": "criteria_strong_claim",
+      "file": "outputs/proposed_changes/T8_backend_20261210_122902_556753_report.json",
+      "line": 2,
+      "message": "criterion 2 'Subjective answers receive formative AI feedback and compari': strong claim 'comparison' - check that a test really proves it"
+    }
+  ],
+  "runs": [
+    {
+      "attempt": 0,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_grading.py -q -p no:cacheprovider",
+      "exit_code": 1,
+      "passed": false,
+      "output_tail": ".....F..                                                                 [100%]\n================================== FAILURES ===================================\n_____ TestGradingAndFeedbackEngine.test_no_answer_leak_before_submission ______\n\nself = <test_backend_grading.TestGradingAndFeedbackEngine testMethod=test_no_answer_leak_before_submission>\n\n    def test_no_answer_leak_before_submission(self):\n        exam_id = self._seed_ready_exam()\n        exam_detail = self.client.get(f\"/api/v1/exams/{exam_id}\")\n        self.assertEqual(exam_detail.status_code, 200)\n        raw_text = exam_detail.text\n>       self.assertNotIn(\"FIFO\", raw_text)\nE       AssertionError: 'FIFO' unexpectedly found in '{\"exam_id\":\"a8abb4f2-b9b8-4492-8cca-d8346e09c180\",\"title\":\"Operating Systems Midterm\",\"total_questions\":4,\"questions\":[{\"question_id\":\"2a904831-d42f-4d87-af8e-a96031c0bf1e\",\"sequence_order\":1,\"question_type\":\"MULTIPLE_CHOICE\",\"prompt\":\"Which algorithm suffers from Belady\\'s anomaly?\",\"options\":[\"FIFO\",\"LRU\",\"Optimal\",\"Clock\"],\"points\":5},{\"question_id\":\"d7f39751-877f-4284-ae48-f9f5c2f4726d\",\"sequence_order\":2,\"question_type\":\"MULTIPLE_CHOICE\",\"prompt\":\"What does a TLB hit avoid?\",\"options\":[\"Main memory page table lookup\",\"ALU cycle\",\"Disk swap out\",\"Context switch\"],\"points\":5},{\"question_id\":\"65d179df-e4e1-42c9-a435-1c9ebc25acca\",\"sequence_order\":3,\"question_type\":\"SHORT_ANSWER\",\"prompt\":\"Explain thrashing in virtual memory systems.\",\"options\":null,\"points\":10},{\"question_id\":\"e6b89833-2c7d-4ea3-af4d-f2eb450deaeb\",\"sequence_order\":4,\"question_type\":\"SHORT_ANSWER\",\"prompt\":\"Differentiate spatial and temporal locality.\",\"options\":null,\"points\":10}]}'\n\ntests\\test_backend_grading.py:390: AssertionError\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/test_backend_grading.py::TestGradingAndFeedbackEngine::test_validation_errors_404_409_422\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\telemetry\\_api.py:251: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.\n    return function(**arguments)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ===========================\nFAILED tests/test_backend_grading.py::TestGradingAndFeedbackEngine::test_no_answer_leak_before_submission\n1 failed, 7 passed, 2 warnings in 6.35s\n"
+    }
+  ],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "failed",
+      "detail": "No fix proposal: The proposed content makes no change to pilot/app/backend/main.py.",
+      "patch_path": null,
+      "code_commit": null
+    }
+  ],
+  "final_result": "failed",
+  "decision": "needs_revision",
+  "trigger": "automatic",
+  "human_feedback": null,
+  "tests_may_change": false,
+  "llm_usage": {
+    "requests": 2,
+    "prompt_tokens": 74421,
+    "output_tokens": 10990,
+    "total_tokens": 85411,
+    "attempts": 2,
+    "duration_seconds": 185.9,
+    "waited_seconds": 30.0,
+    "error": null
+  },
+  "regression_tests": [
+    "pilot/app/frontend/src/components/GenerateExamFlow.test.tsx",
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx",
+    "pilot/app/frontend/src/services/api.test.ts",
+    "tests/test_backend_database.py",
+    "tests/test_backend_decomposition.py",
+    "tests/test_backend_generation.py",
+    "tests/test_backend_ingestion.py",
+    "tests/test_backend_parser.py",
+    "tests/test_backend_runtime_config.py"
+  ],
+  "regression_owners": {
+    "pilot/app/frontend/src/components/GenerateExamFlow.test.tsx": "T7",
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx": "T7",
+    "pilot/app/frontend/src/services/api.test.ts": "T7",
+    "tests/test_backend_database.py": "T1",
+    "tests/test_backend_decomposition.py": "T5",
+    "tests/test_backend_generation.py": "T6",
+    "tests/test_backend_ingestion.py": "T4",
+    "tests/test_backend_parser.py": "T2",
+    "tests/test_backend_runtime_config.py": "T3"
+  },
+  "regression_runs": [
+    {
+      "attempt": 0,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_database.py tests/test_backend_decomposition.py tests/test_backend_generation.py tests/test_backend_ingestion.py tests/test_backend_parser.py tests/test_backend_runtime_config.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "...........................................................              [100%]\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\n.venv\\Lib\\site-packages\\google\\genai\\types.py:42\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\google\\genai\\types.py:42: DeprecationWarning: '_UnionGenericAlias' is deprecated and slated for removal in Python 3.17\n    VersionedUnionType = Union[builtin_types.UnionType, _UnionGenericAlias]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n59 passed, 2 warnings in 12.53s\n"
+    },
+    {
+      "attempt": 0,
+      "command": "npx.cmd --no vitest run src/components/GenerateExamFlow.test.tsx src/components/PracticeExamView.test.tsx src/services/api.test.ts",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "\n RUN  v1.6.1 C:/Users/HP/OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem/1st semester/AI-SDLC-pilot-workspace/pilot/app/frontend\n\n ✓ src/services/api.test.ts  (5 tests) 36ms\n ✓ src/components/GenerateExamFlow.test.tsx  (2 tests) 636ms\n ✓ src/components/PracticeExamView.test.tsx  (4 tests) 1109ms\n\n Test Files  3 passed (3)\n      Tests  11 passed (11)\n   Start at  12:32:48\n   Duration  19.99s (transform 890ms, setup 7.93s, collect 10.15s, tests 1.78s, environment 24.98s, prepare 5.75s)\n\n"
+    }
+  ],
+  "regression_not_run": [],
+  "regression_result": "passed"
+}
