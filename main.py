@@ -58,6 +58,7 @@ from agents.pilot_environment import PilotEnvironment
 from agents.pilot_git_agent import PilotGitAgent, PilotGitError, branch_role, branch_task_id, short_subject
 from agents.regression import TestGroup, TestSuites
 from agents.run_log import RunLog, command_name, run_log_folder
+from agents.usage_report import usage_report
 from agents.software_architect import SoftwareArchitectAgent
 from agents.testing_workflow import run_frontend_task_tests, run_task_tests
 from agents.ticket_quality_checker import TicketQualityChecker
@@ -2216,6 +2217,7 @@ def legacy_run_blocked(project_root):
     print("  python main.py --h3-review              (review the waiting agent branch)")
     print("  python main.py --retest-agent-branch    (re-run the tests on the waiting branch)")
     print("  python main.py --claude-tests           (independent tests by the Claude Testing Agent)")
+    print("  python main.py --usage-report           (LLM usage per task and provider; read-only)")
     print("Nothing was changed.")
     return True
 
@@ -2283,6 +2285,12 @@ def main(argv=None):
         action="store_true",
         help="Set the pilot board Status (Todo / In Progress / Done) from the issues and H3 records (no Gemini).",
     )
+    parser.add_argument(
+        "--usage-report",
+        action="store_true",
+        help="I21: print the LLM usage per task and provider from the pilot's records "
+             "(read-only: no approvals, no LLM call, no file written).",
+    )
     args = parser.parse_args(argv)
     # Only the two code agents take it; with any other command it would be ignored silently.
     if args.feedback is not None and not (args.backend_patch or args.frontend_patch):
@@ -2295,6 +2303,12 @@ def main(argv=None):
     # specification, architecture, snapshot, patches and pilot code live there.
     project_root = get_pilot_root(workflow_root)
     print(f"Pilot workspace: {project_root}")
+
+    # I21: only reads outputs/, so it runs before the specification check and the
+    # Orchestrator: no approvals, no LLM client, nothing written.
+    if args.usage_report:
+        print(usage_report(project_root))
+        return
 
     specification_path = (
         project_root / "pilot" / "pilot_specification.md"
