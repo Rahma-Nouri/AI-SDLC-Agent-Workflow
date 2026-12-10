@@ -1,0 +1,16 @@
+{
+  "gate": "H3",
+  "task_id": "T8",
+  "branch": "agent/T8-attempt-1",
+  "decision": "revise",
+  "decided_at": "2026-12-10T12:44:37",
+  "latest_tests": "failed",
+  "regression_tests": "passed",
+  "agent_commits": [
+    "5241712 AI-SDLC Backend Agent: [T8] Record the correction loop report",
+    "6aa8f40 AI-SDLC Backend Agent: [T8] Record the patch proposal and report",
+    "2a42299 AI-SDLC Backend Agent: [T8] Implement automated answer evaluation and formative feedback engine..."
+  ],
+  "notes": "Keep all code and all other tests unchanged. Only test_no_answer_leak_before_submission is wrong: it asserts that the word FIFO is not in GET /api/v1/exams/{id}, but FIFO is one of the four options shown to the student, so it must appear. Fix only this test: parse the JSON and assert that no question has the keys correct_option or model_answer, and that the model answer TEXT of the short-answer questions (which is never shown to the student) does not appear anywhere in the response. Do NOT remove or weaken any other assertion. In the report, mark a criterion addressed only if a named test proves it.",
+  "tests_may_change": true
+}
