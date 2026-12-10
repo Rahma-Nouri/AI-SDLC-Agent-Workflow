@@ -1,0 +1,520 @@
+--- /dev/null
++++ b/pilot/app/frontend/src/services/api.ts
+@@ -0,0 +1,84 @@
++import { ExamDetails } from '../types/exam';
++
++const BASE_URL = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:8000';
++
++export interface UploadDocumentResponse {
++  document_id: string;
++  title: string;
++  doc_type: string;
++}
++
++export interface AnalyzeDocumentResponse {
++  blueprint_id: string;
++}
++
++export interface GenerateExamResponse {
++  job_id: string;
++  exam_id: string;
++}
++
++export interface ExamStatusResponse {
++  status: 'PENDING' | 'GENERATING' | 'READY' | 'FAILED';
++  message?: string;
++}
++
++async function handleResponse<T>(res: Response): Promise<T> {
++  if (!res.ok) {
++    let detail = '';
++    try {
++      const errorData = await res.json();
++      detail = errorData.detail || JSON.stringify(errorData);
++    } catch {
++      detail = await res.text().catch(() => '');
++    }
++    throw new Error(`HTTP ${res.status}: ${detail || res.statusText}`);
++  }
++  return res.json() as Promise<T>;
++}
++
++export const api = {
++  async uploadDocument(file: File, title: string): Promise<UploadDocumentResponse> {
++    const formData = new FormData();
++    formData.append('file', file);
++    formData.append('title', title);
++    formData.append('doc_type', 'EXAM_SAMPLE');
++
++    const res = await fetch(`${BASE_URL}/api/v1/documents`, {
++      method: 'POST',
++      body: formData
++    });
++    return handleResponse<UploadDocumentResponse>(res);
++  },
++
++  async analyzeDocument(documentId: string): Promise<AnalyzeDocumentResponse> {
++    const res = await fetch(`${BASE_URL}/api/v1/documents/${documentId}/analysis`, {
++      method: 'POST'
++    });
++    return handleResponse<AnalyzeDocumentResponse>(res);
++  },
++
++  async generateExam(blueprintId: string): Promise<GenerateExamResponse> {
++    const res = await fetch(`${BASE_URL}/api/v1/exams/generate`, {
++      method: 'POST',
++      headers: {
++        'Content-Type': 'application/json'
++      },
++      body: JSON.stringify({ blueprint_id: blueprintId })
++    });
++    return handleResponse<GenerateExamResponse>(res);
++  },
++
++  async getExamStatus(examId: string): Promise<ExamStatusResponse> {
++    const res = await fetch(`${BASE_URL}/api/v1/exams/${examId}/status`, {
++      method: 'GET'
++    });
++    return handleResponse<ExamStatusResponse>(res);
++  },
++
++  async getExam(examId: string): Promise<ExamDetails> {
++    const res = await fetch(`${BASE_URL}/api/v1/exams/${examId}`, {
++      method: 'GET'
++    });
++    return handleResponse<ExamDetails>(res);
++  }
++};
+--- a/pilot/app/frontend/src/components/PracticeExamView.tsx
++++ b/pilot/app/frontend/src/components/PracticeExamView.tsx
+@@ -1,5 +1,6 @@
+ import React, { useEffect, useState } from 'react';
+-import { ExamDetails, QuestionType } from '../types/exam';
++import { ExamDetails } from '../types/exam';
++import { api } from '../services/api';
+ import { mockApi } from '../services/mockApi';
+ 
+ interface PracticeExamViewProps {
+@@ -7,6 +8,7 @@
+ }
+ 
+ const ADVISORY_TEXT = "AI feedback is advisory. Review model answers for authoritative validation.";
++const MOCK_NOTE = "Note: Exam session persistence and submission are currently simulated locally until backend session endpoints are integrated.";
+ 
+ export const PracticeExamView: React.FC<PracticeExamViewProps> = ({ examId }) => {
+   const [exam, setExam] = useState<ExamDetails | null>(null);
+@@ -25,7 +27,7 @@
+     const initializeExam = async () => {
+       try {
+         setLoading(true);
+-        const examData = await mockApi.getExam(examId);
++        const examData = await api.getExam(examId);
+         setExam(examData);
+ 
+         const session = await mockApi.startSession(examId);
+@@ -97,6 +99,7 @@
+         <h2>Exam Submitted Successfully</h2>
+         <p>Your submission job ID: <strong>{submittedJobId}</strong></p>
+         <p className="advisory-notice">{ADVISORY_TEXT}</p>
++        <p className="mock-notice" style={{ fontSize: '0.85rem', color: '#666' }}>{MOCK_NOTE}</p>
+       </section>
+     );
+   }
+@@ -108,8 +111,11 @@
+     <div className="exam-container" style={{ maxWidth: '800px', margin: '0 auto', padding: '1rem' }}>
+       <header>
+         <h1>{exam.title}</h1>
+-        <p className="advisory-notice" style={{ color: '#666', fontStyle: 'italic', marginBottom: '1rem' }}>
++        <p className="advisory-notice" style={{ color: '#666', fontStyle: 'italic', marginBottom: '0.5rem' }}>
+           {ADVISORY_TEXT}
++        </p>
++        <p className="mock-notice" style={{ fontSize: '0.85rem', color: '#888', marginBottom: '1rem' }}>
++          {MOCK_NOTE}
+         </p>
+         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}>
+           <span>Question {currentIndex + 1} of {exam.total_questions}</span>
+--- /dev/null
++++ b/pilot/app/frontend/src/components/GenerateExamFlow.tsx
+@@ -0,0 +1,152 @@
++import React, { useState, useEffect, useRef } from 'react';
++import { api } from '../services/api';
++import { PracticeExamView } from './PracticeExamView';
++
++type Step = 'IDLE' | 'UPLOADING' | 'ANALYZING' | 'GENERATING' | 'POLLING' | 'READY' | 'FAILED' | 'TIMED_OUT';
++
++export const GenerateExamFlow: React.FC = () => {
++  const [title, setTitle] = useState<string>('');
++  const [file, setFile] = useState<File | null>(null);
++  const [step, setStep] = useState<Step>('IDLE');
++  const [statusMessage, setStatusMessage] = useState<string>('');
++  const [examId, setExamId] = useState<string | null>(null);
++  const [errorMessage, setErrorMessage] = useState<string | null>(null);
++
++  const pollTimeoutRef = useRef<number | null>(null);
++  const startTimeRef = useRef<number>(0);
++
++  useEffect(() => {
++    return () => {
++      if (pollTimeoutRef.current) {
++        window.clearTimeout(pollTimeoutRef.current);
++      }
++    };
++  }, []);
++
++  const startPolling = (targetExamId: string) => {
++    startTimeRef.current = Date.now();
++    const MAX_DURATION_MS = 5 * 60 * 1000;
++
++    const poll = async () => {
++      if (Date.now() - startTimeRef.current > MAX_DURATION_MS) {
++        setStep('TIMED_OUT');
++        setErrorMessage('Exam generation timed out after 5 minutes.');
++        return;
++      }
++
++      try {
++        const res = await api.getExamStatus(targetExamId);
++        setStatusMessage(res.message || `Status: ${res.status}`);
++
++        if (res.status === 'READY') {
++          setStep('READY');
++          return;
++        }
++
++        if (res.status === 'FAILED') {
++          setStep('FAILED');
++          setErrorMessage(res.message || 'Exam generation failed on the server.');
++          return;
++        }
++
++        pollTimeoutRef.current = window.setTimeout(poll, 2000);
++      } catch (err: unknown) {
++        setStep('FAILED');
++        setErrorMessage(err instanceof Error ? err.message : 'Error polling exam status');
++      }
++    };
++
++    poll();
++  };
++
++  const handleStartFlow = async (e: React.FormEvent) => {
++    e.preventDefault();
++    if (!file || !title.trim()) {
++      setErrorMessage('Please provide both an exam document and a title.');
++      return;
++    }
++
++    setErrorMessage(null);
++    try {
++      setStep('UPLOADING');
++      setStatusMessage('Uploading document...');
++      const docRes = await api.uploadDocument(file, title.trim());
++
++      setStep('ANALYZING');
++      setStatusMessage('Analyzing syllabus and content...');
++      const blueprintRes = await api.analyzeDocument(docRes.document_id);
++
++      setStep('GENERATING');
++      setStatusMessage('Requesting exam generation...');
++      const examRes = await api.generateExam(blueprintRes.blueprint_id);
++      setExamId(examRes.exam_id);
++
++      setStep('POLLING');
++      setStatusMessage('Generating exam questions...');
++      startPolling(examRes.exam_id);
++    } catch (err: unknown) {
++      setStep('FAILED');
++      setErrorMessage(err instanceof Error ? err.message : 'Operation failed');
++    }
++  };
++
++  if (step === 'READY' && examId) {
++    return <PracticeExamView examId={examId} />;
++  }
++
++  return (
++    <div style={{ maxWidth: '600px', margin: '2rem auto', padding: '1.5rem', border: '1px solid #ddd', borderRadius: '8px' }}>
++      <h2>Generate Practice Exam</h2>
++      <form onSubmit={handleStartFlow}>
++        <div style={{ marginBottom: '1rem' }}>
++          <label htmlFor="exam-title" style={{ display: 'block', fontWeight: 'bold', marginBottom: '0.5rem' }}>
++            Exam Title
++          </label>
++          <input
++            id="exam-title"
++            type="text"
++            value={title}
++            onChange={(e) => setTitle(e.target.value)}
++            placeholder="e.g. Midterm 1: Computer Systems"
++            style={{ width: '100%', padding: '0.5rem' }}
++            disabled={step !== 'IDLE' && step !== 'FAILED' && step !== 'TIMED_OUT'}
++          />
++        </div>
++
++        <div style={{ marginBottom: '1rem' }}>
++          <label htmlFor="doc-file" style={{ display: 'block', fontWeight: 'bold', marginBottom: '0.5rem' }}>
++            Exam Sample File
++          </label>
++          <input
++            id="doc-file"
++            type="file"
++            onChange={(e) => setFile(e.target.files?.[0] || null)}
++            style={{ width: '100%' }}
++            disabled={step !== 'IDLE' && step !== 'FAILED' && step !== 'TIMED_OUT'}
++          />
++        </div>
++
++        <button
++          type="submit"
++          disabled={step !== 'IDLE' && step !== 'FAILED' && step !== 'TIMED_OUT'}
++          style={{ padding: '0.6rem 1.2rem', backgroundColor: '#0066cc', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
++        >
++          Generate Practice Exam
++        </button>
++      </form>
++
++      {step !== 'IDLE' && (
++        <div style={{ marginTop: '1.5rem', padding: '1rem', background: '#f8f9fa', borderRadius: '4px' }}>
++          <p><strong>Step:</strong> {step}</p>
++          <p><strong>Status:</strong> {statusMessage}</p>
++        </div>
++      )}
++
++      {errorMessage && (
++        <div role="alert" style={{ marginTop: '1rem', color: '#c00' }}>
++          {errorMessage}
++        </div>
++      )}
++    </div>
++  );
++};
+--- a/pilot/app/frontend/src/App.tsx
++++ b/pilot/app/frontend/src/App.tsx
+@@ -1,10 +1,10 @@
+ import React from 'react';
+-import { PracticeExamView } from './components/PracticeExamView';
++import { GenerateExamFlow } from './components/GenerateExamFlow';
+ 
+ export const App: React.FC = () => {
+   return (
+     <div className="app-root">
+-      <PracticeExamView examId="exam_77d8e9f" />
++      <GenerateExamFlow />
+     </div>
+   );
+ };
+--- /dev/null
++++ b/pilot/app/frontend/src/services/api.test.ts
+@@ -0,0 +1,82 @@
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { api } from './api';
++
++describe('api service', () => {
++  const originalFetch = global.fetch;
++
++  beforeEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  afterEach(() => {
++    global.fetch = originalFetch;
++  });
++
++  it('calls POST /api/v1/documents with FormData on uploadDocument', async () => {
++    const mockResponse = { document_id: 'doc_123', title: 'Test', doc_type: 'EXAM_SAMPLE' };
++    const fetchMock = vi.fn().mockResolvedValue({
++      ok: true,
++      json: async () => mockResponse
++    });
++    global.fetch = fetchMock;
++
++    const file = new File(['content'], 'sample.pdf', { type: 'application/pdf' });
++    const res = await api.uploadDocument(file, 'Test Doc');
++
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++    const [url, init] = fetchMock.mock.calls[0];
++    expect(url).toContain('/api/v1/documents');
++    expect(init.method).toBe('POST');
++    expect(init.body instanceof FormData).toBe(true);
++    expect(res).toEqual(mockResponse);
++  });
++
++  it('throws readable error with HTTP status and detail on failure', async () => {
++    const fetchMock = vi.fn().mockResolvedValue({
++      ok: false,
++      status: 400,
++      statusText: 'Bad Request',
++      json: async () => ({ detail: 'Invalid document structure' })
++    });
++    global.fetch = fetchMock;
++
++    await expect(api.analyzeDocument('doc_bad')).rejects.toThrow('HTTP 400: Invalid document structure');
++  });
++
++  it('calls POST /api/v1/exams/generate with blueprintId', async () => {
++    const mockResponse = { job_id: 'job_1', exam_id: 'exam_1' };
++    const fetchMock = vi.fn().mockResolvedValue({
++      ok: true,
++      json: async () => mockResponse
++    });
++    global.fetch = fetchMock;
++
++    const res = await api.generateExam('bp_123');
++    expect(fetchMock).toHaveBeenCalledWith(
++      expect.stringContaining('/api/v1/exams/generate'),
++      expect.objectContaining({
++        method: 'POST',
++        body: JSON.stringify({ blueprint_id: 'bp_123' })
++      })
++    );
++    expect(res).toEqual(mockResponse);
++  });
++
++  it('calls GET /api/v1/exams/{id}/status and GET /api/v1/exams/{id}', async () => {
++    const statusResp = { status: 'READY', message: 'Exam ready' };
++    const examResp = { exam_id: 'exam_1', title: 'Sample', total_questions: 0, questions: [] };
++
++    const fetchMock = vi.fn()
++      .mockResolvedValueOnce({ ok: true, json: async () => statusResp })
++      .mockResolvedValueOnce({ ok: true, json: async () => examResp });
++    global.fetch = fetchMock;
++
++    const statusResult = await api.getExamStatus('exam_1');
++    expect(statusResult).toEqual(statusResp);
++    expect(fetchMock.mock.calls[0][0]).toContain('/api/v1/exams/exam_1/status');
++
++    const examResult = await api.getExam('exam_1');
++    expect(examResult).toEqual(examResp);
++    expect(fetchMock.mock.calls[1][0]).toContain('/api/v1/exams/exam_1');
++  });
++});
+--- /dev/null
++++ b/pilot/app/frontend/src/components/GenerateExamFlow.test.tsx
+@@ -0,0 +1,76 @@
++import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import React from 'react';
++import { GenerateExamFlow } from './GenerateExamFlow';
++import { api } from '../services/api';
++
++describe('GenerateExamFlow', () => {
++  beforeEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it('executes upload -> analysis -> generate -> polling and displays questions when READY', async () => {
++    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', title: 'Systems', doc_type: 'EXAM_SAMPLE' });
++    vi.spyOn(api, 'analyzeDocument').mockResolvedValue({ blueprint_id: 'bp_1' });
++    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_1', exam_id: 'exam_1' });
++    vi.spyOn(api, 'getExamStatus').mockResolvedValue({ status: 'READY', message: 'Exam is ready' });
++    vi.spyOn(api, 'getExam').mockResolvedValue({
++      exam_id: 'exam_1',
++      title: 'Generated Systems Exam',
++      total_questions: 1,
++      questions: [{
++        question_id: 'q_1',
++        sequence_order: 1,
++        question_type: 'MULTIPLE_CHOICE',
++        prompt: 'What does CPU stand for?',
++        options: ['Central Processing Unit', 'Computer Power Unit'],
++        points: 5
++      }]
++    });
++
++    render(<GenerateExamFlow />);
++
++    const titleInput = screen.getByLabelText(/Exam Title/i);
++    const fileInput = screen.getByLabelText(/Exam Sample File/i);
++    const submitButton = screen.getByRole('button', { name: /Generate Practice Exam/i });
++
++    fireEvent.change(titleInput, { target: { value: 'Generated Systems Exam' } });
++    const sampleFile = new File(['mock content'], 'exam.pdf', { type: 'application/pdf' });
++    fireEvent.change(fileInput, { target: { files: [sampleFile] } });
++    fireEvent.click(submitButton);
++
++    await waitFor(() => {
++      expect(api.uploadDocument).toHaveBeenCalledWith(sampleFile, 'Generated Systems Exam');
++      expect(api.analyzeDocument).toHaveBeenCalledWith('doc_1');
++      expect(api.generateExam).toHaveBeenCalledWith('bp_1');
++      expect(api.getExamStatus).toHaveBeenCalledWith('exam_1');
++      expect(screen.getByText('Generated Systems Exam')).toBeInTheDocument();
++      expect(screen.getByText(/What does CPU stand for\?/i)).toBeInTheDocument();
++    });
++  });
++
++  it('displays error message when status returns FAILED', async () => {
++    vi.spyOn(api, 'uploadDocument').mockResolvedValue({ document_id: 'doc_1', title: 'Systems', doc_type: 'EXAM_SAMPLE' });
++    vi.spyOn(api, 'analyzeDocument').mockResolvedValue({ blueprint_id: 'bp_1' });
++    vi.spyOn(api, 'generateExam').mockResolvedValue({ job_id: 'job_1', exam_id: 'exam_fail' });
++    vi.spyOn(api, 'getExamStatus').mockResolvedValue({
++      status: 'FAILED',
++      message: 'Failed to extract questions from input syllabus.'
++    });
++
++    render(<GenerateExamFlow />);
++
++    const titleInput = screen.getByLabelText(/Exam Title/i);
++    const fileInput = screen.getByLabelText(/Exam Sample File/i);
++    const submitButton = screen.getByRole('button', { name: /Generate Practice Exam/i });
++
++    fireEvent.change(titleInput, { target: { value: 'Fail Exam' } });
++    const sampleFile = new File(['mock content'], 'exam.pdf', { type: 'application/pdf' });
++    fireEvent.change(fileInput, { target: { files: [sampleFile] } });
++    fireEvent.click(submitButton);
++
++    await waitFor(() => {
++      expect(screen.getByRole('alert')).toHaveTextContent('Failed to extract questions from input syllabus.');
++    });
++  });
++});
+--- a/pilot/app/frontend/src/components/PracticeExamView.test.tsx
++++ b/pilot/app/frontend/src/components/PracticeExamView.test.tsx
+@@ -1,16 +1,46 @@
+ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+-import { describe, it, expect, beforeEach } from 'vitest';
++import { describe, it, expect, beforeEach, vi } from 'vitest';
+ import React from 'react';
+ import { PracticeExamView } from './PracticeExamView';
++import { api } from '../services/api';
+ 
+ describe('PracticeExamView', () => {
+   const examId = 'exam_77d8e9f';
+ 
+   beforeEach(() => {
+     localStorage.clear();
++    vi.restoreAllMocks();
++    vi.spyOn(api, 'getExam').mockResolvedValue({
++      exam_id: 'exam_77d8e9f',
++      title: 'Practice Midterm 1: Computer Systems',
++      total_questions: 2,
++      questions: [
++        {
++          question_id: 'q_1',
++          sequence_order: 1,
++          question_type: 'MULTIPLE_CHOICE',
++          prompt: 'What is the primary function of the Program Counter register?',
++          options: [
++            'Holds current instruction',
++            'Holds address of next instruction',
++            'Stores ALU flags',
++            'Buffers I/O data'
++          ],
++          points: 5
++        },
++        {
++          question_id: 'q_2',
++          sequence_order: 2,
++          question_type: 'SHORT_ANSWER',
++          prompt: 'Explain the difference between spatial and temporal locality.',
++          options: null,
++          points: 10
++        }
++      ]
++    });
+   });
+ 
+-  it('renders exam questions and required advisory disclaimer', async () => {
++  it('renders exam questions from the API and required advisory disclaimer', async () => {
+     render(<PracticeExamView examId={examId} />);
+ 
+     expect(await screen.findByText('Practice Midterm 1: Computer Systems')).toBeInTheDocument();

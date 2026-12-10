@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ExamDetails, QuestionType } from '../types/exam';
+import { ExamDetails } from '../types/exam';
+import { api } from '../services/api';
 import { mockApi } from '../services/mockApi';
 
 interface PracticeExamViewProps {
@@ -7,6 +8,7 @@ interface PracticeExamViewProps {
 }
 
 const ADVISORY_TEXT = "AI feedback is advisory. Review model answers for authoritative validation.";
+const MOCK_NOTE = "Note: Exam session persistence and submission are currently simulated locally until backend session endpoints are integrated.";
 
 export const PracticeExamView: React.FC<PracticeExamViewProps> = ({ examId }) => {
   const [exam, setExam] = useState<ExamDetails | null>(null);
@@ -25,7 +27,7 @@ export const PracticeExamView: React.FC<PracticeExamViewProps> = ({ examId }) =>
     const initializeExam = async () => {
       try {
         setLoading(true);
-        const examData = await mockApi.getExam(examId);
+        const examData = await api.getExam(examId);
         setExam(examData);
 
         const session = await mockApi.startSession(examId);
@@ -97,6 +99,7 @@ export const PracticeExamView: React.FC<PracticeExamViewProps> = ({ examId }) =>
         <h2>Exam Submitted Successfully</h2>
         <p>Your submission job ID: <strong>{submittedJobId}</strong></p>
         <p className="advisory-notice">{ADVISORY_TEXT}</p>
+        <p className="mock-notice" style={{ fontSize: '0.85rem', color: '#666' }}>{MOCK_NOTE}</p>
       </section>
     );
   }
@@ -108,8 +111,11 @@ export const PracticeExamView: React.FC<PracticeExamViewProps> = ({ examId }) =>
     <div className="exam-container" style={{ maxWidth: '800px', margin: '0 auto', padding: '1rem' }}>
       <header>
         <h1>{exam.title}</h1>
-        <p className="advisory-notice" style={{ color: '#666', fontStyle: 'italic', marginBottom: '1rem' }}>
+        <p className="advisory-notice" style={{ color: '#666', fontStyle: 'italic', marginBottom: '0.5rem' }}>
           {ADVISORY_TEXT}
+        </p>
+        <p className="mock-notice" style={{ fontSize: '0.85rem', color: '#888', marginBottom: '1rem' }}>
+          {MOCK_NOTE}
         </p>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}>
           <span>Question {currentIndex + 1} of {exam.total_questions}</span>

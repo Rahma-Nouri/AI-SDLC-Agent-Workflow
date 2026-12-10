@@ -1,0 +1,121 @@
+{
+  "task_id": "T7",
+  "branch": "agent/T7-frontend-attempt-2",
+  "tests_generated": [
+    "pilot/app/frontend/src/services/api.test.ts",
+    "pilot/app/frontend/src/components/GenerateExamFlow.test.tsx",
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx"
+  ],
+  "tests_run": [
+    "pilot/app/frontend/src/components/GenerateExamFlow.test.tsx",
+    "pilot/app/frontend/src/components/PracticeExamView.test.tsx",
+    "pilot/app/frontend/src/services/api.test.ts"
+  ],
+  "environment": [
+    {
+      "status": "ready",
+      "python": null,
+      "packages": [
+        "@testing-library/jest-dom@^5.17.0",
+        "@testing-library/react@^14.2.1",
+        "@types/react-dom@^18.2.22",
+        "@types/react@^18.2.66",
+        "@vitejs/plugin-react@^4.2.1",
+        "jsdom@^24.0.0",
+        "react-dom@^18.2.0",
+        "react@^18.2.0",
+        "typescript@^5.2.2",
+        "vite@^5.1.4",
+        "vitest@^1.3.1"
+      ],
+      "installed_now": false,
+      "detail": "Packages unchanged since the last approval."
+    }
+  ],
+  "validation": [
+    {
+      "check": "criteria_no_test",
+      "file": "outputs/proposed_changes/T7_frontend_revise1_20261210_002409_403060_report.json",
+      "line": 1,
+      "message": "criterion 1 'UI renders generated practice exams with appropriate inputs ': addressed, but the evidence names no existing test"
+    },
+    {
+      "check": "criteria_no_test",
+      "file": "outputs/proposed_changes/T7_frontend_revise1_20261210_002409_403060_report.json",
+      "line": 2,
+      "message": "criterion 2 'Student response states are tracked and preserved during an ': addressed, but the evidence names no existing test"
+    },
+    {
+      "check": "removed_assertions",
+      "file": "pilot/app/frontend/src/components/GenerateExamFlow.test.tsx",
+      "line": 0,
+      "message": "commit 59610b5: 1 assert lines removed, 1 added; no longer checked by any test: 'exam_1'"
+    },
+    {
+      "check": "removed_assertions",
+      "file": "pilot/app/frontend/src/services/api.test.ts",
+      "line": 0,
+      "message": "commit 59610b5: 2 assert lines removed, 3 added; no longer checked by any test: '/api/v1/exams/exam_1/status', '/api/v1/exams/exam_1'"
+    }
+  ],
+  "runs": [
+    {
+      "attempt": 1,
+      "command": "npx.cmd --no vitest run src/components/GenerateExamFlow.test.tsx src/components/PracticeExamView.test.tsx src/services/api.test.ts",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "\n RUN  v1.6.1 C:/Users/HP/OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem/1st semester/AI-SDLC-pilot-workspace/pilot/app/frontend\n\n ✓ src/services/api.test.ts  (5 tests) 40ms\n ✓ src/components/GenerateExamFlow.test.tsx  (2 tests) 638ms\n ✓ src/components/PracticeExamView.test.tsx  (4 tests) 1101ms\n\n Test Files  3 passed (3)\n      Tests  11 passed (11)\n   Start at  00:24:13\n   Duration  7.01s (transform 478ms, setup 4.49s, collect 4.09s, tests 1.78s, environment 5.02s, prepare 960ms)\n\n"
+    }
+  ],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "committed",
+      "detail": "Updated frontend API types and service contracts to match backend implementation: updated generateExam payload to source_blueprint_id, changed GenerateExamResponse to { job_id: string } and used job_id as exam id, updated UploadDocumentResponse, formatted FastAPI list-based 422 error details, and implemented mounted/cancelled flag in polling to prevent scheduling timers post-unmount.",
+      "patch_path": "C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\outputs\\proposed_changes\\T7_frontend_revise1_20261210_002409_403060.patch",
+      "code_commit": "59610b5"
+    }
+  ],
+  "final_result": "passed",
+  "decision": "ready_for_review",
+  "trigger": "h3_revise",
+  "human_feedback": "Keep everything else; fix the contract with the real backend (pilot/app/backend/main.py): 1) generateExam must send the JSON body {\"source_blueprint_id\": blueprintId} (not blueprint_id). 2) The generate response is only {\"job_id\": string}; type GenerateExamResponse as { job_id: string } and use job_id as the exam id for polling and for loading the exam (not exam_id). 3) UploadDocumentResponse is {document_id, status, message}. 4) Error text: when detail is a list (FastAPI 422), join the msg fields into readable text. 5) Stop polling after unmount with a mounted/cancelled flag so no request schedules a new timer. 6) Update api.test.ts and GenerateExamFlow.test.tsx so the mocked backend uses exactly these real field names and asserts the request body contains source_blueprint_id and the polling uses job_id. Do NOT remove or weaken any other assertion.",
+  "tests_may_change": true,
+  "llm_usage": {
+    "requests": 1,
+    "prompt_tokens": 11240,
+    "output_tokens": 6279,
+    "total_tokens": 17519,
+    "attempts": 1,
+    "duration_seconds": 111.3,
+    "waited_seconds": 0.0,
+    "error": null
+  },
+  "regression_tests": [
+    "tests/test_backend_database.py",
+    "tests/test_backend_decomposition.py",
+    "tests/test_backend_generation.py",
+    "tests/test_backend_ingestion.py",
+    "tests/test_backend_parser.py",
+    "tests/test_backend_runtime_config.py"
+  ],
+  "regression_owners": {
+    "tests/test_backend_database.py": "T1",
+    "tests/test_backend_decomposition.py": "T5",
+    "tests/test_backend_generation.py": "T6",
+    "tests/test_backend_ingestion.py": "T4",
+    "tests/test_backend_parser.py": "T2",
+    "tests/test_backend_runtime_config.py": "T3"
+  },
+  "regression_runs": [
+    {
+      "attempt": 0,
+      "command": "\"C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Scripts\\python.exe\" -m pytest tests/test_backend_database.py tests/test_backend_decomposition.py tests/test_backend_generation.py tests/test_backend_ingestion.py tests/test_backend_parser.py tests/test_backend_runtime_config.py -q -p no:cacheprovider",
+      "exit_code": 0,
+      "passed": true,
+      "output_tail": "...........................................................              [100%]\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\n.venv\\Lib\\site-packages\\google\\genai\\types.py:42\n  C:\\Users\\HP\\OneDrive - Budapesti Műszaki és Gazdaságtudományi Egyetem\\1st semester\\AI-SDLC-pilot-workspace\\.venv\\Lib\\site-packages\\google\\genai\\types.py:42: DeprecationWarning: '_UnionGenericAlias' is deprecated and slated for removal in Python 3.17\n    VersionedUnionType = Union[builtin_types.UnionType, _UnionGenericAlias]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n59 passed, 2 warnings in 13.55s\n"
+    }
+  ],
+  "regression_not_run": [],
+  "regression_result": "passed"
+}

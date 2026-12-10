@@ -1,10 +1,10 @@
 import React from 'react';
-import { PracticeExamView } from './components/PracticeExamView';
+import { GenerateExamFlow } from './components/GenerateExamFlow';
 
 export const App: React.FC = () => {
   return (
     <div className="app-root">
-      <PracticeExamView examId="exam_77d8e9f" />
+      <GenerateExamFlow />
     </div>
   );
 };

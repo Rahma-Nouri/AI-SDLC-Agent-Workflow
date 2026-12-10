@@ -1,0 +1,212 @@
+{
+  "gate": "H2b",
+  "decision": "revise",
+  "decided_at": "2026-12-10T00:09:13",
+  "proposal": {
+    "framework": "React",
+    "language": "TypeScript",
+    "build_tool": "Vite",
+    "test_runner": "Vitest",
+    "package_manager": "npm",
+    "frontend_folder": "pilot/app/frontend",
+    "reasons": {
+      "framework": "React provides a component-driven architecture with an extensive open-source ecosystem that simplifies managing the interactive multi-step exam taking states, polling job statuses, and rendering modular dashboard analytics required by the architecture.",
+      "language": "TypeScript provides static type safety and contract adherence with backend REST schemas (such as API payloads for exams, blueprints, and evaluation reports), reducing runtime bugs during development.",
+      "build_tool": "Vite offers fast Hot Module Replacement (HMR) and lightweight zero-config bundling optimized for modern Single Page Applications.",
+      "test_runner": "Vitest integrates natively with Vite, executes tests in a headless Node environment via the command line without requiring a browser window, and is fully automated for CI/CD test runners.",
+      "package_manager": "npm is built into Node.js distributions, requiring no additional global tool installations and offering simple, deterministic dependency management for a proof-of-concept repository.",
+      "frontend_folder": "pilot/app/frontend adheres to the required project hierarchy while isolating the client Single Page Application from backend service modules."
+    },
+    "alternatives_considered": [
+      "Vue.js 3 with Vite (considered for gentle learning curve, but React offers larger community component patterns for complex assessment forms)",
+      "Next.js (considered for built-in routing and SSR, but rejected to avoid unnecessary server-side rendering complexity given the Modular Monolith FastAPI backend architecture)",
+      "Jest (considered as standard test runner, but rejected due to heavier configuration and slower execution compared to Vitest within Vite environments)"
+    ],
+    "risks": [
+      "State synchronization risk when polling asynchronous long-running background tasks (e.g., PDF decomposition and LLM exam generation) leading to excessive re-renders if state management is not carefully structured.",
+      "Potential loss of student progress during active exam sessions if local browser storage caching fails or network connectivity drops prior to auto-saving.",
+      "Handling dynamic rendering of complex math notation (LaTeX) or formatted markdown in question prompts and LLM-generated explanations."
+    ],
+    "packages": [
+      {
+        "name": "react",
+        "section": "dependencies",
+        "architect_version": "^18.3.1"
+      },
+      {
+        "name": "react-dom",
+        "section": "dependencies",
+        "architect_version": "^18.3.1"
+      },
+      {
+        "name": "react-router-dom",
+        "section": "dependencies",
+        "architect_version": "^6.26.2"
+      },
+      {
+        "name": "lucide-react",
+        "section": "dependencies",
+        "architect_version": "^0.446.0"
+      },
+      {
+        "name": "clsx",
+        "section": "dependencies",
+        "architect_version": "^2.1.1"
+      },
+      {
+        "name": "tailwind-merge",
+        "section": "dependencies",
+        "architect_version": "^2.5.2"
+      },
+      {
+        "name": "vite",
+        "section": "devDependencies",
+        "architect_version": "^5.4.8"
+      },
+      {
+        "name": "@vitejs/plugin-react",
+        "section": "devDependencies",
+        "architect_version": "^4.3.2"
+      },
+      {
+        "name": "typescript",
+        "section": "devDependencies",
+        "architect_version": "^5.6.2"
+      },
+      {
+        "name": "@types/react",
+        "section": "devDependencies",
+        "architect_version": "^18.3.10"
+      },
+      {
+        "name": "@types/react-dom",
+        "section": "devDependencies",
+        "architect_version": "^18.3.0"
+      },
+      {
+        "name": "@types/node",
+        "section": "devDependencies",
+        "architect_version": "^22.7.4"
+      },
+      {
+        "name": "vitest",
+        "section": "devDependencies",
+        "architect_version": "^2.1.2"
+      },
+      {
+        "name": "@testing-library/react",
+        "section": "devDependencies",
+        "architect_version": "^16.0.1"
+      },
+      {
+        "name": "@testing-library/jest-dom",
+        "section": "devDependencies",
+        "architect_version": "^6.5.0"
+      },
+      {
+        "name": "@testing-library/user-event",
+        "section": "devDependencies",
+        "architect_version": "^14.5.2"
+      },
+      {
+        "name": "jsdom",
+        "section": "devDependencies",
+        "architect_version": "^25.0.1"
+      },
+      {
+        "name": "tailwindcss",
+        "section": "devDependencies",
+        "architect_version": "^3.4.13"
+      },
+      {
+        "name": "postcss",
+        "section": "devDependencies",
+        "architect_version": "^8.4.47"
+      },
+      {
+        "name": "autoprefixer",
+        "section": "devDependencies",
+        "architect_version": "^10.4.20"
+      }
+    ],
+    "versions": {
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "react-router-dom": "7.18.7",
+      "lucide-react": "1.89.0",
+      "clsx": "2.1.1",
+      "tailwind-merge": "3.7.3",
+      "vite": "8.4.2",
+      "@vitejs/plugin-react": "6.3.1",
+      "typescript": "7.0.2",
+      "@types/react": "19.3.3",
+      "@types/react-dom": "19.3.0",
+      "@types/node": "26.6.11",
+      "vitest": "5.1.2",
+      "@testing-library/react": "16.3.3",
+      "@testing-library/jest-dom": "8.0.0",
+      "@testing-library/user-event": "14.6.14",
+      "jsdom": "31.0.1",
+      "tailwindcss": "4.3.5",
+      "postcss": "8.5.34",
+      "autoprefixer": "10.7.1"
+    }
+  },
+  "feedback": "Keep the stack (React, TypeScript, Vite, Vitest, npm, pilot/app/frontend) but use ONLY the packages that are already in pilot/app/frontend/package.json: react, react-dom, @vitejs/plugin-react, vite, typescript, @types/react, @types/react-dom, vitest, @testing-library/react, @testing-library/jest-dom, jsdom. Do not add tailwindcss, postcss, autoprefixer, lucide-react, clsx, tailwind-merge, react-router-dom, @types/node or @testing-library/user-event: the working T7 code does not need them, and new major versions next to React 18 / Vite 5 risk a broken build. Plain CSS is enough for the pilot.",
+  "version_source": "npm",
+  "version_sources": {
+    "react": "npm",
+    "react-dom": "npm",
+    "react-router-dom": "npm",
+    "lucide-react": "npm",
+    "clsx": "npm",
+    "tailwind-merge": "npm",
+    "vite": "npm",
+    "@vitejs/plugin-react": "npm",
+    "typescript": "npm",
+    "@types/react": "npm",
+    "@types/react-dom": "npm",
+    "@types/node": "npm",
+    "vitest": "npm",
+    "@testing-library/react": "npm",
+    "@testing-library/jest-dom": "npm",
+    "@testing-library/user-event": "npm",
+    "jsdom": "npm",
+    "tailwindcss": "npm",
+    "postcss": "npm",
+    "autoprefixer": "npm"
+  },
+  "npm_current": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router-dom": "7.18.7",
+    "lucide-react": "1.89.0",
+    "clsx": "2.1.1",
+    "tailwind-merge": "3.7.3",
+    "vite": "8.4.2",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "7.0.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@types/node": "26.6.11",
+    "vitest": "5.1.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/user-event": "14.6.14",
+    "jsdom": "31.0.1",
+    "tailwindcss": "4.3.5",
+    "postcss": "8.5.34",
+    "autoprefixer": "10.7.1"
+  },
+  "ui_stack_architecture_sha256": "102256313e64673bf3ea1eaed35c77dc94336c2e40d4efbcdc49ef97ee4a13be",
+  "llm_usage": {
+    "requests": 1,
+    "prompt_tokens": 9833,
+    "output_tokens": 1301,
+    "total_tokens": 11134,
+    "attempts": 1,
+    "duration_seconds": 46.8,
+    "waited_seconds": 0.0,
+    "error": null
+  }
+}
