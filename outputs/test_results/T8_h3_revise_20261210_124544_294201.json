@@ -1,0 +1,67 @@
+{
+  "task_id": "T8",
+  "branch": "agent/T8-attempt-1",
+  "tests_generated": [
+    "tests/test_backend_grading.py"
+  ],
+  "tests_run": [
+    "tests/test_backend_grading.py"
+  ],
+  "environment": [],
+  "validation": [
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/grading.py",
+      "line": 4,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "imports_vs_requirements",
+      "file": "pilot/app/backend/main.py",
+      "line": 11,
+      "message": "imports 'pydantic', but 'pydantic' is not in requirements.txt"
+    },
+    {
+      "check": "criteria_strong_claim",
+      "file": "outputs/proposed_changes/T8_backend_20261210_122902_556753_report.json",
+      "line": 1,
+      "message": "criterion 1 'Objective questions (e.g., multiple choice) are automaticall': strong claim '100%' - check that a test really proves it"
+    },
+    {
+      "check": "criteria_strong_claim",
+      "file": "outputs/proposed_changes/T8_backend_20261210_122902_556753_report.json",
+      "line": 2,
+      "message": "criterion 2 'Subjective answers receive formative AI feedback and compari': strong claim 'comparison' - check that a test really proves it"
+    }
+  ],
+  "runs": [],
+  "fix_attempts": [
+    {
+      "attempt": 1,
+      "outcome": "failed",
+      "detail": "No revision proposal: external: Gemini 503 (not an agent failure): the model is overloaded or unavailable (2 attempts in 39 s, waited 30 s). Try again later. Details: 503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', 'status': 'UNAVAILABLE'}}",
+      "patch_path": null,
+      "code_commit": null
+    }
+  ],
+  "final_result": "failed",
+  "decision": "needs_revision",
+  "trigger": "h3_revise",
+  "human_feedback": "Keep all code and all other tests unchanged. Only test_no_answer_leak_before_submission is wrong: it asserts that the word FIFO is not in GET /api/v1/exams/{id}, but FIFO is one of the four options shown to the student, so it must appear. Fix only this test: parse the JSON and assert that no question has the keys correct_option or model_answer, and that the model answer TEXT of the short-answer questions (which is never shown to the student) does not appear anywhere in the response. Do NOT remove or weaken any other assertion. In the report, mark a criterion addressed only if a named test proves it.",
+  "tests_may_change": true,
+  "llm_usage": {
+    "requests": 2,
+    "prompt_tokens": null,
+    "output_tokens": null,
+    "total_tokens": null,
+    "attempts": 2,
+    "duration_seconds": 38.7,
+    "waited_seconds": 30.0,
+    "error": "503"
+  },
+  "regression_tests": [],
+  "regression_owners": {},
+  "regression_runs": [],
+  "regression_not_run": [],
+  "regression_result": null
+}
